@@ -423,6 +423,7 @@ template <HEScheme SchemeType> void bind_cpu_bootstrap(ComputeNode& node) {
             if (inputs.empty()) {
                 throw std::runtime_error("CPU BOOTSTRAP requires at least one ciphertext input");
             }
+            // CkksContext::bootstrap uses the default scale and restores each input scale on its output.
             auto outputs = context.bootstrap(inputs);
             if (outputs.size() != self.output_nodes.size()) {
                 throw std::runtime_error("CPU BOOTSTRAP output count mismatch: got " + std::to_string(outputs.size()) +

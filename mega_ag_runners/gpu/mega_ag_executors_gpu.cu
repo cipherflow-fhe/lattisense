@@ -662,13 +662,27 @@ template <heongpu::Scheme S> void bind_gpu_bootstrap(ComputeNode& node) {
             boot_keys.swk_sparse_to_dense_ = &_get_input_data<Swk<S>>(local_data, *self.input_nodes[key_idx++]);
             boot_keys.galois_key_ = &_get_input_data<Glk<S>>(local_data, *self.input_nodes[key_idx]);
 
+            auto* context = ctx.get_other_arg<heongpu::HEContext<S>>(1);
+            if (!context) {
+                throw std::runtime_error("GPU BOOTSTRAP requires HEContext");
+            }
+            const double default_scale = (*context)->default_scale();
+            std::vector<double> input_scales;
+            input_scales.reserve(inputs.size());
+            for (auto& input : inputs) {
+                input_scales.push_back(input.scale());
+                input.set_scale(default_scale);
+            }
+
             auto outputs = boot_operators->bootstrap_many(inputs, boot_keys, *stream_option);
 
-            if (outputs.size() != self.output_nodes.size()) {
+            if (outputs.size() != self.output_nodes.size() || outputs.size() != input_scales.size()) {
                 throw std::runtime_error("GPU BOOTSTRAP output count mismatch: got " + std::to_string(outputs.size()) +
-                                         " outputs, expected " + std::to_string(self.output_nodes.size()));
+                                         " outputs for " + std::to_string(input_scales.size()) + " inputs, expected " +
+                                         std::to_string(self.output_nodes.size()) + " outputs");
             }
             for (size_t i = 0; i < self.output_nodes.size(); i++) {
+                outputs[i].set_scale(input_scales[i]);
                 auto& out = _create_output_data<S>(ctx, local_data, *self.output_nodes[i]);
                 out = std::move(outputs[i]);
             }
