@@ -323,6 +323,7 @@ set(LIBLATTIGO_H_SANITIZED ${GO_SDK_DIR}/liblattigo_sanitized.h)
 
 set(GO_SOURCES
     main.go
+    memory.go
     objects.go
     rlwe.go
     bfv.go
