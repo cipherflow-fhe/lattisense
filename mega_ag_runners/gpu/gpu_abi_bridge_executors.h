@@ -430,8 +430,7 @@ template <heongpu::Scheme SchemeType> ExecutorFunc create_load_to_gpu_executor()
                             for (const auto& op : predecessor->ops) {
                                 if (op.fhe_prop && op.fhe_prop->op_type == OperationType::EXPORT_TO_ABI &&
                                     op.output_nodes.size() == 1 && op.output_nodes.front() == input_node &&
-                                    op.input_nodes.size() == 1 &&
-                                    op.input_nodes.front()->id == "evk_sparse_to_dense") {
+                                    op.input_nodes.size() == 1 && op.input_nodes.front()->id == "evk_sparse_to_dense") {
                                     gpu_switch_key->prepare_shared_digit(stream_option->stream_);
                                 }
                             }
