@@ -850,8 +850,7 @@ def bootstrap(
         g_evk_node_dict[evk_sparse_to_dense].key_role = 'bootstrap'
     g_dag.add_edge(g_evk_node_dict[evk_sparse_to_dense], op)
 
-    _gals = btp.galois_elements()
-    for gal_elem in _gals:
+    for gal_elem in btp.galois_elements():
         evk_glk = f'evk_glk_{gal_elem}'
         if evk_glk not in g_evk_node_dict:
             g_evk_node_dict[evk_glk] = GaloisKeyNode(id=evk_glk, level=btp_key_level, key_role='bootstrap')
