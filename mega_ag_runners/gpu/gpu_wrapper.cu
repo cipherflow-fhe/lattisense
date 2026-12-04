@@ -219,7 +219,7 @@ void _run_mega_ag_impl(gsl::span<CArgument> input_args,
     }
 
     // CPU thread pool for CPU tasks (custom nodes + ABI bridge nodes)
-    const int num_cpu_threads = std::min(16, static_cast<int>(std::thread::hardware_concurrency())) - num_streams;
+    const int num_cpu_threads = std::min(32, static_cast<int>(std::thread::hardware_concurrency())) - num_streams;
     BS::priority_thread_pool cpu_pool(num_cpu_threads > 0 ? num_cpu_threads : 1);
 
     // Create CPU contexts for CPU nodes (ABI bridge only, no keys needed)

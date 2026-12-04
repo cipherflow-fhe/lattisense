@@ -424,6 +424,19 @@ template <heongpu::Scheme SchemeType> ExecutorFunc create_load_to_gpu_executor()
                     auto gpu_switch_key =
                         std::make_shared<heongpu::Switchkey<SchemeType>>(key_context, c_evk->level_q, *stream_option);
                     export_evaluation_key(*c_evk, *gpu_switch_key, stream_option->stream_);
+                    if (is_bootstrap_key) {
+                        // The ABI datum has a generated ID. Its export op retains the original key ID.
+                        for (const auto* predecessor : input_node->predecessors) {
+                            for (const auto& op : predecessor->ops) {
+                                if (op.fhe_prop && op.fhe_prop->op_type == OperationType::EXPORT_TO_ABI &&
+                                    op.output_nodes.size() == 1 && op.output_nodes.front() == input_node &&
+                                    op.input_nodes.size() == 1 &&
+                                    op.input_nodes.front()->id == "evk_sparse_to_dense") {
+                                    gpu_switch_key->prepare_shared_digit(stream_option->stream_);
+                                }
+                            }
+                        }
+                    }
                     local_data[output_id] = gpu_switch_key;
                 } else {
                     throw std::runtime_error("Evaluation keys are only supported for CKKS GPU ABI transfers");
