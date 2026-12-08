@@ -44,17 +44,25 @@ class DftMatrixLiteral:
     bit_reversed: bool = False
     log_bsgs_ratio: int = 0
     real: bool = False
+    fft_layers: tuple[int, ...] | None = None
 
     def depth(self, actual: bool = True) -> int:
         if actual:
             return len(self.levels)
         return sum(self.levels)
 
-    def _compute_bootstrapping_dft_index_map(self, log_n: int) -> Dict[int, Dict[int, bool]]:
-        log_slots = self.log_slots
+    def _fft_partition(self) -> List[int]:
         max_depth = self.depth(actual=False)
+        if self.fft_layers is not None:
+            if (
+                len(self.fft_layers) != max_depth
+                or any(type(layers) is not int or layers <= 0 for layers in self.fft_layers)
+                or sum(self.fft_layers) != self.log_slots
+            ):
+                raise ValueError('fft_layers must contain a positive integer per DFT matrix and sum to log_slots.')
+            return list(self.fft_layers)
 
-        level = log_slots
+        level = self.log_slots
         merge = [0] * max_depth
         for i in range(max_depth):
             depth = int(math.ceil(level / (max_depth - i)))
@@ -63,10 +71,14 @@ class DftMatrixLiteral:
             else:
                 merge[max_depth - i - 1] = depth
             level -= depth
+        return merge
 
+    def _compute_bootstrapping_dft_index_map(self, log_n: int) -> Dict[int, Dict[int, bool]]:
+        log_slots = self.log_slots
+        merge = self._fft_partition()
         rotation_map: Dict[int, Dict[int, bool]] = {}
         level = log_slots
-        for i in range(max_depth):
+        for i in range(len(merge)):
             if (
                 log_slots < log_n - 1
                 and self.type == DftType.HomomorphicDecode
@@ -99,7 +111,7 @@ class DftMatrixLiteral:
     def _compute_real_dft_index_map(self, log_n: int) -> Dict[int, Dict[int, bool]]:
         log_slots = self.log_slots
         n = 1 << log_slots
-        max_depth = self.depth(actual=False)
+        merge = self._fft_partition()
 
         # Builds the LogSlots butterfly stages in application order, merging the
         # phase-removal map (encode) or its inverse (decode) into the last/first
@@ -120,21 +132,9 @@ class DftMatrixLiteral:
                 stages.append(_transpose_diag_set(n, _build_layer_diags(n, m)))
                 m >>= 1
 
-        # Distributes the stages across the rescale groups (level collapsing),
-        # with the same merge order as the standard DFT.
-        merge = [0] * max_depth
-        level = log_slots
-        for i in range(max_depth):
-            depth = int(math.ceil(level / (max_depth - i)))
-            if self.type == DftType.HomomorphicEncode:
-                merge[i] = depth
-            else:
-                merge[max_depth - i - 1] = depth
-            level -= depth
-
         rotation_map: Dict[int, Dict[int, bool]] = {}
         start = 0
-        for i in range(max_depth):
+        for i in range(len(merge)):
             merged = set(stages[start + merge[i] - 1])
             for k in range(start + merge[i] - 2, start - 1, -1):
                 merged = _mul_diag_sets(n, merged, stages[k])
@@ -278,6 +278,7 @@ def _default_params(residual_log_n: int, ring_type: RingType = RingType.Standard
 
     ci = ring_type == RingType.ConjugateInvariant
     log_slots = boot_log_n if ci else boot_log_n - 1
+    # Match GPU Core's full-slot LogN=16 circuit in generate_bootstrapping_config_v3.
     return BootstrappingParameters(
         log_n=boot_log_n,
         log_slots=log_slots,
@@ -285,7 +286,7 @@ def _default_params(residual_log_n: int, ring_type: RingType = RingType.Standard
             type=DftType.HomomorphicDecode,
             log_slots=log_slots,
             format=DftFormat.RepackImagAsReal,
-            log_bsgs_ratio=1,
+            log_bsgs_ratio=1 if ci else 2,
             levels=[len(level) for level in circuit.slots_to_coeffs_factorization],
             real=ci,
         ),
@@ -293,9 +294,10 @@ def _default_params(residual_log_n: int, ring_type: RingType = RingType.Standard
             type=DftType.HomomorphicEncode,
             log_slots=log_slots,
             format=DftFormat.RepackImagAsReal,
-            log_bsgs_ratio=1,
+            log_bsgs_ratio=2,
             levels=[len(level) for level in circuit.coeffs_to_slots_factorization],
             real=ci,
+            fft_layers=(5, 3, 4, 4) if ci else (4, 3, 4, 4),
         ),
         circuit=circuit,
     )
