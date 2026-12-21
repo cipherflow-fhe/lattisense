@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <stdexcept>
+#include <utility>
 
 #include "libmpcomm_go.h"
 
@@ -105,8 +106,9 @@ void Task::broadcast(const Bytes& payload, ChannelId channel_id, std::chrono::mi
                                 timeout.count()));
 }
 
-Messages Task::receive(PartyId sender, ChannelId channel_id, std::chrono::milliseconds timeout) const {
-    return receive(std::vector<PartyId>{sender}, channel_id, timeout);
+Bytes Task::receive(PartyId sender, ChannelId channel_id, std::chrono::milliseconds timeout) const {
+    auto reply = receive(std::vector<PartyId>{sender}, channel_id, timeout);
+    return std::move(reply.at(sender));
 }
 
 Messages

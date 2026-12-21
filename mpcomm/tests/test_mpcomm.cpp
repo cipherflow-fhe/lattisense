@@ -47,9 +47,15 @@ void run_party(mpcomm::PartyId id) {
         const auto directed = task.receive(std::vector<mpcomm::PartyId>{0}, channel, 5s);
         const auto broadcast = task.receive(0, 5s);
         task.send(0, payloads[id], channel, 5s);
-        if (directed != mpcomm::Messages{{0, payloads[0]}} || broadcast != mpcomm::Messages{{0, payloads[1]}}) {
+        if (directed != mpcomm::Messages{{0, payloads[0]}} || broadcast != payloads[1]) {
             throw std::runtime_error("directed or broadcast payload changed across the C ABI");
         }
+    }
+
+    if (id == 2) {
+        task.send(1, payloads[2], channel, 5s);
+    } else if (id == 1 && task.receive(2, channel, 5s) != payloads[2]) {
+        throw std::runtime_error("single-sender receive lost the empty payload");
     }
 
     // Earlier buffers must remain valid after subsequent CGO calls have returned.

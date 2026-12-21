@@ -46,7 +46,7 @@ public:
               ChannelId channel_id = 0,
               std::chrono::milliseconds timeout = TIMEOUT) const;
     void broadcast(const Bytes& payload, ChannelId channel_id = 0, std::chrono::milliseconds timeout = TIMEOUT) const;
-    Messages receive(PartyId sender, ChannelId channel_id = 0, std::chrono::milliseconds timeout = TIMEOUT) const;
+    Bytes receive(PartyId sender, ChannelId channel_id = 0, std::chrono::milliseconds timeout = TIMEOUT) const;
     Messages receive(const std::vector<PartyId>& senders,
                      ChannelId channel_id = 0,
                      std::chrono::milliseconds timeout = TIMEOUT) const;
@@ -68,7 +68,7 @@ public:
     void broadcast(const Bytes& payload, std::chrono::milliseconds timeout) const {
         broadcast(payload, 0, timeout);
     }
-    Messages receive(PartyId sender, std::chrono::milliseconds timeout) const {
+    Bytes receive(PartyId sender, std::chrono::milliseconds timeout) const {
         return receive(sender, 0, timeout);
     }
     Messages receive(const std::vector<PartyId>& senders, std::chrono::milliseconds timeout) const {
