@@ -47,7 +47,7 @@ func (c *peerConn) Read(p []byte) (int, error) {
 
 type Packet struct {
 	TaskID    uint64
-	ThreadID  uint64
+	ChannelID uint64
 	From      PartyId // Routing label supplied by a trusted peer, not an authenticated identity.
 	To        PartyId
 	Sequence  uint64
@@ -64,7 +64,7 @@ func (lp *LocalParty) putMsg(ctx *server.Context) error {
 	if err := ctx.Bind(&packet); err != nil {
 		return err
 	}
-	if packet.To != lp.ID || packet.From == lp.ID || lp.peers[packet.From] == "" || packet.ThreadID>>63 != 0 || packet.Remaining <= 0 {
+	if packet.To != lp.ID || packet.From == lp.ID || lp.peers[packet.From] == "" || packet.ChannelID>>63 != 0 || packet.Remaining <= 0 {
 		return ctx.Write(&Reply{})
 	}
 	lp.mu.Lock()
@@ -73,7 +73,7 @@ func (lp *LocalParty) putMsg(ctx *server.Context) error {
 	if task == nil {
 		return ctx.Write(&Reply{})
 	}
-	ch := task.channel(packet.ThreadID)
+	ch := task.channel(packet.ChannelID)
 	wait, cancel := context.WithTimeout(task.ctx, packet.Remaining)
 	defer cancel()
 	if !ch.awaitReceive(wait, packet.From, packet.Sequence) {

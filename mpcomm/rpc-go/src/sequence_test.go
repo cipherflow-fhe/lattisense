@@ -98,13 +98,13 @@ func TestTaskAndChannelIsolation(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, id := range []uint64{1, 2} {
 		sender, receiver := openTask(t, left, id), openTask(t, right, id)
-		for _, thread := range []uint64{7, 9} {
+		for _, channelID := range []uint64{7, 9} {
 			wg.Add(2)
 			go func() {
 				defer wg.Done()
 				for i := byte(0); i < 2; i++ {
-					payload := []byte{byte(id), byte(thread), i}
-					if err := sender.Send(thread, []PartyId{1}, payload, testTimeout); err != nil {
+					payload := []byte{byte(id), byte(channelID), i}
+					if err := sender.Send(channelID, []PartyId{1}, payload, testTimeout); err != nil {
 						t.Errorf("send %v: %v", payload, err)
 						return
 					}
@@ -113,8 +113,8 @@ func TestTaskAndChannelIsolation(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				for i := byte(0); i < 2; i++ {
-					want := []byte{byte(id), byte(thread), i}
-					messages, err := receiver.Receive(thread, []PartyId{0}, testTimeout)
+					want := []byte{byte(id), byte(channelID), i}
+					messages, err := receiver.Receive(channelID, []PartyId{0}, testTimeout)
 					if err != nil || !bytes.Equal(messages[0], want) {
 						t.Errorf("receive %v: got %v, err=%v", want, messages[0], err)
 						return

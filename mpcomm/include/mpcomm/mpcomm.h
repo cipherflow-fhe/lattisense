@@ -14,7 +14,7 @@ inline constexpr std::chrono::milliseconds TIMEOUT{30000};
 using PartyId = std::uint64_t;
 using TaskId = std::uint64_t;
 // Parties agree on logical channel IDs in [0, 2^63).
-enum class ThreadId : std::uint64_t {};
+using ChannelId = std::uint64_t;
 using Bytes = std::vector<std::uint8_t>;
 using Peers = std::map<PartyId, std::string>;
 using Messages = std::map<PartyId, Bytes>;
@@ -39,47 +39,46 @@ public:
     // Explicitly empty recipient or sender lists are no-ops.
     void send(PartyId recipient,
               const Bytes& payload,
-              ThreadId thread_id = ThreadId{},
+              ChannelId channel_id = 0,
               std::chrono::milliseconds timeout = TIMEOUT) const;
     void send(const std::vector<PartyId>& recipients,
               const Bytes& payload,
-              ThreadId thread_id = ThreadId{},
+              ChannelId channel_id = 0,
               std::chrono::milliseconds timeout = TIMEOUT) const;
-    void
-    broadcast(const Bytes& payload, ThreadId thread_id = ThreadId{}, std::chrono::milliseconds timeout = TIMEOUT) const;
-    Messages
-    receive(PartyId sender, ThreadId thread_id = ThreadId{}, std::chrono::milliseconds timeout = TIMEOUT) const;
+    void broadcast(const Bytes& payload, ChannelId channel_id = 0, std::chrono::milliseconds timeout = TIMEOUT) const;
+    Messages receive(PartyId sender, ChannelId channel_id = 0, std::chrono::milliseconds timeout = TIMEOUT) const;
     Messages receive(const std::vector<PartyId>& senders,
-                     ThreadId thread_id = ThreadId{},
+                     ChannelId channel_id = 0,
                      std::chrono::milliseconds timeout = TIMEOUT) const;
-    Messages receive(ThreadId thread_id = ThreadId{}, std::chrono::milliseconds timeout = TIMEOUT) const;
+    // Receives one message from every remote party without broadcasting.
+    Messages receive_all(ChannelId channel_id = 0, std::chrono::milliseconds timeout = TIMEOUT) const;
 
     // Broadcasts the payload and returns one message from every remote party.
     Messages broadcast_and_receive(const Bytes& payload,
-                                   ThreadId thread_id = ThreadId{},
+                                   ChannelId channel_id = 0,
                                    std::chrono::milliseconds timeout = TIMEOUT) const;
 
-    // Existing timeout-only calls use channel 0.
+    // Timeout-only calls use channel 0.
     void send(PartyId recipient, const Bytes& payload, std::chrono::milliseconds timeout) const {
-        send(recipient, payload, ThreadId{}, timeout);
+        send(recipient, payload, 0, timeout);
     }
     void send(const std::vector<PartyId>& recipients, const Bytes& payload, std::chrono::milliseconds timeout) const {
-        send(recipients, payload, ThreadId{}, timeout);
+        send(recipients, payload, 0, timeout);
     }
     void broadcast(const Bytes& payload, std::chrono::milliseconds timeout) const {
-        broadcast(payload, ThreadId{}, timeout);
+        broadcast(payload, 0, timeout);
     }
     Messages receive(PartyId sender, std::chrono::milliseconds timeout) const {
-        return receive(sender, ThreadId{}, timeout);
+        return receive(sender, 0, timeout);
     }
     Messages receive(const std::vector<PartyId>& senders, std::chrono::milliseconds timeout) const {
-        return receive(senders, ThreadId{}, timeout);
+        return receive(senders, 0, timeout);
     }
-    Messages receive(std::chrono::milliseconds timeout) const {
-        return receive(ThreadId{}, timeout);
+    Messages receive_all(std::chrono::milliseconds timeout) const {
+        return receive_all(0, timeout);
     }
     Messages broadcast_and_receive(const Bytes& payload, std::chrono::milliseconds timeout) const {
-        return broadcast_and_receive(payload, ThreadId{}, timeout);
+        return broadcast_and_receive(payload, 0, timeout);
     }
 
     PartyId party_id() const {

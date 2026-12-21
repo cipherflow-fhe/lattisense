@@ -120,14 +120,14 @@ func MpCommCloseTask(task C.uintptr_t) {
 }
 
 //export MpCommBroadcastAndReceive
-func MpCommBroadcastAndReceive(task C.uintptr_t, threadID C.uint64_t, data *C.uint8_t, size C.size_t,
+func MpCommBroadcastAndReceive(task C.uintptr_t, channelID C.uint64_t, data *C.uint8_t, size C.size_t,
 	timeoutMs C.int64_t, result *C.MpCommMessages) *C.char {
 	*result = C.MpCommMessages{}
 	timeout, timeoutError := timeoutDuration(timeoutMs)
 	if timeoutError != nil {
 		return timeoutError
 	}
-	messages, err := taskAgent(task).BroadcastAndReceive(uint64(threadID), copyPayload(data, size), timeout)
+	messages, err := taskAgent(task).BroadcastAndReceive(uint64(channelID), copyPayload(data, size), timeout)
 	if err != nil {
 		return C.CString(err.Error())
 	}
@@ -136,41 +136,41 @@ func MpCommBroadcastAndReceive(task C.uintptr_t, threadID C.uint64_t, data *C.ui
 }
 
 //export MpCommSend
-func MpCommSend(task C.uintptr_t, threadID C.uint64_t, recipients *C.uint64_t, count C.size_t,
+func MpCommSend(task C.uintptr_t, channelID C.uint64_t, recipients *C.uint64_t, count C.size_t,
 	data *C.uint8_t, size C.size_t, timeoutMs C.int64_t) *C.char {
 	timeout, timeoutError := timeoutDuration(timeoutMs)
 	if timeoutError != nil {
 		return timeoutError
 	}
 	ids := copyPartyIDs(recipients, count)
-	if err := taskAgent(task).Send(uint64(threadID), ids, copyPayload(data, size), timeout); err != nil {
+	if err := taskAgent(task).Send(uint64(channelID), ids, copyPayload(data, size), timeout); err != nil {
 		return C.CString(err.Error())
 	}
 	return nil
 }
 
 //export MpCommBroadcast
-func MpCommBroadcast(task C.uintptr_t, threadID C.uint64_t, data *C.uint8_t, size C.size_t,
+func MpCommBroadcast(task C.uintptr_t, channelID C.uint64_t, data *C.uint8_t, size C.size_t,
 	timeoutMs C.int64_t) *C.char {
 	timeout, timeoutError := timeoutDuration(timeoutMs)
 	if timeoutError != nil {
 		return timeoutError
 	}
-	if err := taskAgent(task).Broadcast(uint64(threadID), copyPayload(data, size), timeout); err != nil {
+	if err := taskAgent(task).Broadcast(uint64(channelID), copyPayload(data, size), timeout); err != nil {
 		return C.CString(err.Error())
 	}
 	return nil
 }
 
 //export MpCommReceive
-func MpCommReceive(task C.uintptr_t, threadID C.uint64_t, senders *C.uint64_t, count C.size_t,
+func MpCommReceive(task C.uintptr_t, channelID C.uint64_t, senders *C.uint64_t, count C.size_t,
 	timeoutMs C.int64_t, result *C.MpCommMessages) *C.char {
 	*result = C.MpCommMessages{}
 	timeout, timeoutError := timeoutDuration(timeoutMs)
 	if timeoutError != nil {
 		return timeoutError
 	}
-	messages, err := taskAgent(task).Receive(uint64(threadID), copyPartyIDs(senders, count), timeout)
+	messages, err := taskAgent(task).Receive(uint64(channelID), copyPartyIDs(senders, count), timeout)
 	if err != nil {
 		return C.CString(err.Error())
 	}
@@ -179,14 +179,14 @@ func MpCommReceive(task C.uintptr_t, threadID C.uint64_t, senders *C.uint64_t, c
 }
 
 //export MpCommReceiveFromAll
-func MpCommReceiveFromAll(task C.uintptr_t, threadID C.uint64_t, timeoutMs C.int64_t,
+func MpCommReceiveFromAll(task C.uintptr_t, channelID C.uint64_t, timeoutMs C.int64_t,
 	result *C.MpCommMessages) *C.char {
 	*result = C.MpCommMessages{}
 	timeout, timeoutError := timeoutDuration(timeoutMs)
 	if timeoutError != nil {
 		return timeoutError
 	}
-	messages, err := taskAgent(task).ReceiveFromAll(uint64(threadID), timeout)
+	messages, err := taskAgent(task).ReceiveFromAll(uint64(channelID), timeout)
 	if err != nil {
 		return C.CString(err.Error())
 	}

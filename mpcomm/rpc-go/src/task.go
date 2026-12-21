@@ -57,13 +57,13 @@ func (task *TaskAgent) Close() {
 	}
 }
 
-func (task *TaskAgent) channel(thread uint64) *taskChannel {
+func (task *TaskAgent) channel(channelID uint64) *taskChannel {
 	task.mu.Lock()
 	defer task.mu.Unlock()
-	ch := task.channels[thread]
+	ch := task.channels[channelID]
 	if ch == nil {
 		ch = &taskChannel{sendSeq: make(map[PartyId]uint64), recvSeq: make(map[PartyId]uint64)}
-		task.channels[thread] = ch
+		task.channels[channelID] = ch
 	}
 	return ch
 }
@@ -139,39 +139,39 @@ func (task *TaskAgent) validatePeerSet(ids []PartyId) (map[PartyId]struct{}, err
 	return set, nil
 }
 
-func (task *TaskAgent) BroadcastAndReceive(thread uint64, payload []byte, timeout time.Duration) (map[PartyId][]byte, error) {
-	return task.exchange(thread, task.party.remoteIDs, task.party.remoteIDs, payload, timeout)
+func (task *TaskAgent) BroadcastAndReceive(channelID uint64, payload []byte, timeout time.Duration) (map[PartyId][]byte, error) {
+	return task.exchange(channelID, task.party.remoteIDs, task.party.remoteIDs, payload, timeout)
 }
 
-func (task *TaskAgent) Send(thread uint64, recipients []PartyId, payload []byte, timeout time.Duration) error {
+func (task *TaskAgent) Send(channelID uint64, recipients []PartyId, payload []byte, timeout time.Duration) error {
 	if len(recipients) == 0 {
 		return nil
 	}
 	if _, err := task.validatePeerSet(recipients); err != nil {
 		return err
 	}
-	_, err := task.exchange(thread, recipients, nil, payload, timeout)
+	_, err := task.exchange(channelID, recipients, nil, payload, timeout)
 	return err
 }
 
-func (task *TaskAgent) Broadcast(thread uint64, payload []byte, timeout time.Duration) error {
-	_, err := task.exchange(thread, task.party.remoteIDs, nil, payload, timeout)
+func (task *TaskAgent) Broadcast(channelID uint64, payload []byte, timeout time.Duration) error {
+	_, err := task.exchange(channelID, task.party.remoteIDs, nil, payload, timeout)
 	return err
 }
 
-func (task *TaskAgent) Receive(thread uint64, senders []PartyId, timeout time.Duration) (map[PartyId][]byte, error) {
+func (task *TaskAgent) Receive(channelID uint64, senders []PartyId, timeout time.Duration) (map[PartyId][]byte, error) {
 	if len(senders) == 0 {
 		return nil, nil
 	}
-	return task.exchange(thread, nil, senders, nil, timeout)
+	return task.exchange(channelID, nil, senders, nil, timeout)
 }
 
-func (task *TaskAgent) ReceiveFromAll(thread uint64, timeout time.Duration) (map[PartyId][]byte, error) {
-	return task.exchange(thread, nil, task.party.remoteIDs, nil, timeout)
+func (task *TaskAgent) ReceiveFromAll(channelID uint64, timeout time.Duration) (map[PartyId][]byte, error) {
+	return task.exchange(channelID, nil, task.party.remoteIDs, nil, timeout)
 }
 
-func (task *TaskAgent) exchange(thread uint64, recipients, senders []PartyId, payload []byte, timeout time.Duration) (map[PartyId][]byte, error) {
-	if thread>>63 != 0 {
+func (task *TaskAgent) exchange(channelID uint64, recipients, senders []PartyId, payload []byte, timeout time.Duration) (map[PartyId][]byte, error) {
+	if channelID>>63 != 0 {
 		return nil, fmt.Errorf("communication channel ID is reserved")
 	}
 	if err := task.ctx.Err(); err != nil {
@@ -183,15 +183,15 @@ func (task *TaskAgent) exchange(thread uint64, recipients, senders []PartyId, pa
 	}
 	ctx, cancel := context.WithTimeout(task.ctx, timeout)
 	defer cancel()
-	ch := task.channel(thread)
+	ch := task.channel(channelID)
 	ch.mu.Lock()
 	if ch.failed {
 		ch.mu.Unlock()
-		return nil, fmt.Errorf("task %d channel %d: channel has failed", task.id, thread)
+		return nil, fmt.Errorf("task %d channel %d: channel has failed", task.id, channelID)
 	}
 	if ch.busy {
 		ch.mu.Unlock()
-		return nil, fmt.Errorf("task %d channel %d: concurrent operation on the same channel", task.id, thread)
+		return nil, fmt.Errorf("task %d channel %d: concurrent operation on the same channel", task.id, channelID)
 	}
 	ch.busy = true
 	// Post all receives before sending, including in an all-party exchange.
@@ -208,7 +208,7 @@ func (task *TaskAgent) exchange(thread uint64, recipients, senders []PartyId, pa
 		sends, sendCtx := errgroup.WithContext(ctx)
 		for _, id := range recipients {
 			sends.Go(func() error {
-				packet := Packet{TaskID: task.id, ThreadID: thread, From: task.party.ID, To: id,
+				packet := Packet{TaskID: task.id, ChannelID: channelID, From: task.party.ID, To: id,
 					Sequence: ch.sendSeq[id], Payload: payload}
 				if err := task.party.sendPacket(sendCtx, packet); err != nil {
 					return fmt.Errorf("send to party %d: %w", id, err)
@@ -233,7 +233,7 @@ func (task *TaskAgent) exchange(thread uint64, recipients, senders []PartyId, pa
 	if err != nil {
 		ch.failed = true
 		ch.notifyReceivers()
-		return nil, fmt.Errorf("task %d channel %d: %w", task.id, thread, err)
+		return nil, fmt.Errorf("task %d channel %d: %w", task.id, channelID, err)
 	}
 	for _, id := range recipients {
 		ch.sendSeq[id]++

@@ -79,67 +79,68 @@ Task& Task::operator=(Task&& other) noexcept {
     return *this;
 }
 
-void Task::send(PartyId recipient, const Bytes& payload, ThreadId thread_id, std::chrono::milliseconds timeout) const {
-    send(std::vector<PartyId>{recipient}, payload, thread_id, timeout);
+void Task::send(PartyId recipient,
+                const Bytes& payload,
+                ChannelId channel_id,
+                std::chrono::milliseconds timeout) const {
+    send(std::vector<PartyId>{recipient}, payload, channel_id, timeout);
 }
 
 void Task::send(const std::vector<PartyId>& recipients,
                 const Bytes& payload,
-                ThreadId thread_id,
+                ChannelId channel_id,
                 std::chrono::milliseconds timeout) const {
     if (_handle == 0) {
         throw std::runtime_error("communication task has been moved from");
     }
-    check_error(MpCommSend(_handle, static_cast<std::uint64_t>(thread_id), const_cast<PartyId*>(recipients.data()),
-                           recipients.size(), const_cast<std::uint8_t*>(payload.data()), payload.size(),
-                           timeout.count()));
+    check_error(MpCommSend(_handle, channel_id, const_cast<PartyId*>(recipients.data()), recipients.size(),
+                           const_cast<std::uint8_t*>(payload.data()), payload.size(), timeout.count()));
 }
 
-void Task::broadcast(const Bytes& payload, ThreadId thread_id, std::chrono::milliseconds timeout) const {
+void Task::broadcast(const Bytes& payload, ChannelId channel_id, std::chrono::milliseconds timeout) const {
     if (_handle == 0) {
         throw std::runtime_error("communication task has been moved from");
     }
-    check_error(MpCommBroadcast(_handle, static_cast<std::uint64_t>(thread_id),
-                                const_cast<std::uint8_t*>(payload.data()), payload.size(), timeout.count()));
+    check_error(MpCommBroadcast(_handle, channel_id, const_cast<std::uint8_t*>(payload.data()), payload.size(),
+                                timeout.count()));
 }
 
-Messages Task::receive(PartyId sender, ThreadId thread_id, std::chrono::milliseconds timeout) const {
-    return receive(std::vector<PartyId>{sender}, thread_id, timeout);
+Messages Task::receive(PartyId sender, ChannelId channel_id, std::chrono::milliseconds timeout) const {
+    return receive(std::vector<PartyId>{sender}, channel_id, timeout);
 }
 
 Messages
-Task::receive(const std::vector<PartyId>& senders, ThreadId thread_id, std::chrono::milliseconds timeout) const {
+Task::receive(const std::vector<PartyId>& senders, ChannelId channel_id, std::chrono::milliseconds timeout) const {
     if (_handle == 0) {
         throw std::runtime_error("communication task has been moved from");
     }
     MpCommMessages reply{};
     const std::unique_ptr<MpCommMessages, decltype(&MpCommFreeMessages)> owned(&reply, MpCommFreeMessages);
-    check_error(MpCommReceive(_handle, static_cast<std::uint64_t>(thread_id), const_cast<PartyId*>(senders.data()),
-                              senders.size(), timeout.count(), &reply));
+    check_error(MpCommReceive(_handle, channel_id, const_cast<PartyId*>(senders.data()), senders.size(),
+                              timeout.count(), &reply));
     return unpack_messages(reply);
 }
 
-Messages Task::receive(ThreadId thread_id, std::chrono::milliseconds timeout) const {
+Messages Task::receive_all(ChannelId channel_id, std::chrono::milliseconds timeout) const {
     if (_handle == 0) {
         throw std::runtime_error("communication task has been moved from");
     }
     MpCommMessages reply{};
     const std::unique_ptr<MpCommMessages, decltype(&MpCommFreeMessages)> owned(&reply, MpCommFreeMessages);
-    check_error(MpCommReceiveFromAll(_handle, static_cast<std::uint64_t>(thread_id), timeout.count(), &reply));
+    check_error(MpCommReceiveFromAll(_handle, channel_id, timeout.count(), &reply));
     return unpack_messages(reply);
 }
 
 Messages
-Task::broadcast_and_receive(const Bytes& payload, ThreadId thread_id, std::chrono::milliseconds timeout) const {
+Task::broadcast_and_receive(const Bytes& payload, ChannelId channel_id, std::chrono::milliseconds timeout) const {
     if (_handle == 0) {
         throw std::runtime_error("communication task has been moved from");
     }
     MpCommMessages reply{};
     const std::unique_ptr<MpCommMessages, decltype(&MpCommFreeMessages)> owned(&reply, MpCommFreeMessages);
     // CGo exposes a mutable pointer, but the ABI only reads the input to copy it.
-    check_error(MpCommBroadcastAndReceive(_handle, static_cast<std::uint64_t>(thread_id),
-                                          const_cast<std::uint8_t*>(payload.data()), payload.size(), timeout.count(),
-                                          &reply));
+    check_error(MpCommBroadcastAndReceive(_handle, channel_id, const_cast<std::uint8_t*>(payload.data()),
+                                          payload.size(), timeout.count(), &reply));
     return unpack_messages(reply);
 }
 

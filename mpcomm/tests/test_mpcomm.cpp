@@ -36,11 +36,11 @@ void run_party(mpcomm::PartyId id) {
 
     // Exercise all binding shapes in one uninterrupted session per party.
     const auto exchanged = task.broadcast_and_receive(payloads[id], 5s);
-    constexpr mpcomm::ThreadId channel{7};
+    constexpr mpcomm::ChannelId channel = 7;
     if (id == 0) {
         task.send(std::vector<mpcomm::PartyId>{1, 2}, payloads[0], channel, 5s);
         task.broadcast(payloads[1], 5s);
-        if (task.receive(channel, 5s) != mpcomm::Messages{{1, payloads[1]}, {2, payloads[2]}}) {
+        if (task.receive_all(channel, 5s) != mpcomm::Messages{{1, payloads[1]}, {2, payloads[2]}}) {
             throw std::runtime_error("receive-all lost sender IDs or empty payload");
         }
     } else {

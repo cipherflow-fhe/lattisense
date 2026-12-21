@@ -198,16 +198,16 @@ func TestMissingPeer(t *testing.T) {
 }
 
 // The notification is closed by exchange after the receive is registered.
-func pendingReceive(t *testing.T, task *TaskAgent, thread uint64) <-chan error {
+func pendingReceive(t *testing.T, task *TaskAgent, channelID uint64) <-chan error {
 	t.Helper()
-	ch := task.channel(thread)
+	ch := task.channel(channelID)
 	posted := make(chan struct{})
 	ch.mu.Lock()
 	ch.posted = posted
 	ch.mu.Unlock()
 	result := make(chan error, 1)
 	go func() {
-		_, err := task.ReceiveFromAll(thread, testTimeout)
+		_, err := task.ReceiveFromAll(channelID, testTimeout)
 		result <- err
 	}()
 	select {
