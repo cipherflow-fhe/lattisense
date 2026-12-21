@@ -162,64 +162,37 @@ private:
 /**
  * @brief CKKS plaintext class.
  */
-class CkksPlaintext : public Handle {
+class CkksPlaintext : public Plaintext {
 public:
-    CkksPlaintext() = default;
+    CkksPlaintext() {
+        _metadata.is_ringt = 1;
+    }
     CkksPlaintext(uint64_t&& h, bool k = false);
     CkksPlaintext(const CkksParameter& param, Metadata metadata = plaintext_metadata(), bool k = false);
 
-    bool is_ringt() const;
-    bool is_batched() const;
     int log_slots() const;
     double scale() const;
-    Metadata metadata() const;
-
-    /**
-     * Get the level of a CKKS plaintext.
-     * @return The plaintext level.
-     */
-    int level() const;
-
-    Bytes serialize() const;
 
     static CkksPlaintext deserialize(BytesView data);
 
 private:
     friend class CkksContext;
-
-    void sync_metadata();
-
-    Metadata _metadata{1, 1, 0, 0, 0, 1.0};
 };
 
 /**
  * @brief CKKS ciphertext class.
  */
-class CkksCiphertext : public Handle {
+class CkksCiphertext : public Ciphertext {
 public:
     CkksCiphertext() = default;
     CkksCiphertext(uint64_t&& h, bool k = false);
     CkksCiphertext(const CkksParameter& param, int level, int degree = 1, bool k = false);
-
-    int degree() const;
-
-    /**
-     * Get the level of a CKKS ciphertext.
-     * @return The ciphertext level.
-     */
-    int level() const;
 
     /**
      * Get the scale of a CKKS ciphertext.
      * @return The ciphertext scale.
      */
     double scale() const;
-    Metadata metadata() const;
-    /**
-     * Serialize a CKKS ciphertext.
-     * @return The serialized binary data.
-     */
-    Bytes serialize() const;
 
     static CkksCiphertext deserialize(BytesView data);
 
@@ -235,10 +208,6 @@ public:
 
 private:
     friend class CkksContext;
-
-    void sync_metadata();
-
-    Metadata _metadata{0, 1, 1, 0, 0, 1.0};
 };
 
 /**

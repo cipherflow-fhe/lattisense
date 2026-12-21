@@ -263,7 +263,7 @@ void CkksEvaluator::update_evaluation_key_set(const EvaluationKeySet& evaluation
 
 // ─── CkksPlaintext ───────────────────────────────────────────────────────────
 
-CkksPlaintext::CkksPlaintext(uint64_t&& h, bool k) : Handle(std::move(h), k) {
+CkksPlaintext::CkksPlaintext(uint64_t&& h, bool k) : Plaintext(std::move(h), k) {
     if (is_empty()) {
         throw std::runtime_error("CKKS plaintext handle is empty");
     }
@@ -284,40 +284,12 @@ CkksPlaintext::CkksPlaintext(const CkksParameter& param, Metadata metadata, bool
     sync_metadata();
 }
 
-bool CkksPlaintext::is_ringt() const {
-    return _metadata.is_ringt != 0;
-}
-
-bool CkksPlaintext::is_batched() const {
-    return _metadata.is_batched != 0;
-}
-
 int CkksPlaintext::log_slots() const {
     return _metadata.log_slots;
 }
 
 double CkksPlaintext::scale() const {
     return _metadata.scale;
-}
-
-void CkksPlaintext::sync_metadata() {
-    GetPlaintextMetadata(this->get(), &_metadata);
-}
-
-Metadata CkksPlaintext::metadata() const {
-    return _metadata;
-}
-
-int CkksPlaintext::level() const {
-    return _metadata.level;
-}
-
-Bytes CkksPlaintext::serialize() const {
-    return export_raw_data<uint8_t>([this](uint8_t** raw_data, uint64_t* length) {
-        uint64_t data_handle = 0;
-        CHECK(SerializePlaintext(this->get(), raw_data, length, &data_handle));
-        return data_handle;
-    });
 }
 
 CkksPlaintext CkksPlaintext::deserialize(BytesView data) {
@@ -328,7 +300,7 @@ CkksPlaintext CkksPlaintext::deserialize(BytesView data) {
 
 // ─── CkksCiphertext ──────────────────────────────────────────────────────────
 
-CkksCiphertext::CkksCiphertext(uint64_t&& h, bool k) : Handle(std::move(h), k) {
+CkksCiphertext::CkksCiphertext(uint64_t&& h, bool k) : Ciphertext(std::move(h), k) {
     if (is_empty()) {
         throw std::runtime_error("CKKS ciphertext handle is empty");
     }
@@ -349,14 +321,6 @@ CkksCiphertext::CkksCiphertext(const CkksParameter& param, int level, int degree
     sync_metadata();
 }
 
-int CkksCiphertext::degree() const {
-    return _metadata.degree;
-}
-
-int CkksCiphertext::level() const {
-    return _metadata.level;
-}
-
 double CkksCiphertext::scale() const {
     return _metadata.scale;
 }
@@ -365,22 +329,6 @@ double CkksCiphertext::set_scale(double scale_in) {
     SetCiphertextScale(this->get(), scale_in);
     sync_metadata();
     return _metadata.scale;
-}
-
-void CkksCiphertext::sync_metadata() {
-    GetCiphertextMetadata(this->get(), &_metadata);
-}
-
-Metadata CkksCiphertext::metadata() const {
-    return _metadata;
-}
-
-Bytes CkksCiphertext::serialize() const {
-    return export_raw_data<uint8_t>([this](uint8_t** raw_data, uint64_t* length) {
-        uint64_t data_handle = 0;
-        CHECK(SerializeCiphertext(this->get(), raw_data, length, &data_handle));
-        return data_handle;
-    });
 }
 
 CkksCiphertext CkksCiphertext::deserialize(BytesView data) {

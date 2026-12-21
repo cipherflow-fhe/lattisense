@@ -178,7 +178,7 @@ void BfvEvaluator::update_evaluation_key_set(const EvaluationKeySet& evaluation_
 
 // ─── BfvPlaintext ────────────────────────────────────────────────────────────
 
-BfvPlaintext::BfvPlaintext(uint64_t&& h, bool k) : Handle(std::move(h), k) {
+BfvPlaintext::BfvPlaintext(uint64_t&& h, bool k) : Plaintext(std::move(h), k) {
     if (is_empty()) {
         throw std::runtime_error("BFV plaintext handle is empty");
     }
@@ -199,34 +199,6 @@ BfvPlaintext::BfvPlaintext(const BfvParameter& param, Metadata metadata, bool k)
     sync_metadata();
 }
 
-bool BfvPlaintext::is_ringt() const {
-    return _metadata.is_ringt != 0;
-}
-
-bool BfvPlaintext::is_batched() const {
-    return _metadata.is_batched != 0;
-}
-
-void BfvPlaintext::sync_metadata() {
-    GetPlaintextMetadata(this->get(), &_metadata);
-}
-
-Metadata BfvPlaintext::metadata() const {
-    return _metadata;
-}
-
-int BfvPlaintext::level() const {
-    return _metadata.level;
-}
-
-Bytes BfvPlaintext::serialize() const {
-    return export_raw_data<uint8_t>([this](uint8_t** raw_data, uint64_t* length) {
-        uint64_t data_handle = 0;
-        CHECK(SerializePlaintext(this->get(), raw_data, length, &data_handle));
-        return data_handle;
-    });
-}
-
 BfvPlaintext BfvPlaintext::deserialize(BytesView data) {
     uint64_t handle = 0;
     CHECK(DeserializePlaintext((uint8_t*)data.data(), data.size(), &handle));
@@ -235,7 +207,7 @@ BfvPlaintext BfvPlaintext::deserialize(BytesView data) {
 
 // ─── BfvCiphertext ───────────────────────────────────────────────────────────
 
-BfvCiphertext::BfvCiphertext(uint64_t&& h, bool k) : Handle(std::move(h), k) {
+BfvCiphertext::BfvCiphertext(uint64_t&& h, bool k) : Ciphertext(std::move(h), k) {
     if (is_empty()) {
         throw std::runtime_error("BFV ciphertext handle is empty");
     }
@@ -254,30 +226,6 @@ BfvCiphertext::BfvCiphertext(const BfvParameter& param, int level, int degree, b
         throw std::runtime_error("BFV ciphertext handle is empty");
     }
     sync_metadata();
-}
-
-int BfvCiphertext::degree() const {
-    return _metadata.degree;
-}
-
-int BfvCiphertext::level() const {
-    return _metadata.level;
-}
-
-Metadata BfvCiphertext::metadata() const {
-    return _metadata;
-}
-
-void BfvCiphertext::sync_metadata() {
-    GetCiphertextMetadata(this->get(), &_metadata);
-}
-
-Bytes BfvCiphertext::serialize() const {
-    return export_raw_data<uint8_t>([this](uint8_t** raw_data, uint64_t* length) {
-        uint64_t data_handle = 0;
-        CHECK(SerializeCiphertext(this->get(), raw_data, length, &data_handle));
-        return data_handle;
-    });
 }
 
 BfvCiphertext BfvCiphertext::deserialize(BytesView data) {

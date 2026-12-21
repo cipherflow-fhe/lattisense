@@ -22,6 +22,30 @@
 
 namespace fhe_ops_lib {
 
+void Plaintext::sync_metadata() {
+    GetPlaintextMetadata(get(), &_metadata);
+}
+
+Bytes Plaintext::serialize() const {
+    return export_raw_data<uint8_t>([this](uint8_t** raw_data, uint64_t* length) {
+        uint64_t data_handle = 0;
+        CHECK(SerializePlaintext(get(), raw_data, length, &data_handle));
+        return data_handle;
+    });
+}
+
+void Ciphertext::sync_metadata() {
+    GetCiphertextMetadata(get(), &_metadata);
+}
+
+Bytes Ciphertext::serialize() const {
+    return export_raw_data<uint8_t>([this](uint8_t** raw_data, uint64_t* length) {
+        uint64_t data_handle = 0;
+        CHECK(SerializeCiphertext(get(), raw_data, length, &data_handle));
+        return data_handle;
+    });
+}
+
 const KeyGenerator& FheContext::key_generator() const {
     if (_key_generator.is_empty()) {
         throw std::runtime_error("key generator is not set");

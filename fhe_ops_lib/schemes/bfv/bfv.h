@@ -76,59 +76,26 @@ private:
 /**
  * @brief BFV plaintext class.
  */
-class BfvPlaintext : public Handle {
+class BfvPlaintext : public Plaintext {
 public:
     BfvPlaintext() = default;
     BfvPlaintext(uint64_t&& h, bool k = false);
     BfvPlaintext(const BfvParameter& param, Metadata metadata = plaintext_metadata(), bool k = false);
 
-    bool is_ringt() const;
-    bool is_batched() const;
-
-    Metadata metadata() const;
-
-    /**
-     * Get the level of a BFV plaintext.
-     * @return The plaintext level.
-     */
-    int level() const;
-
-    Bytes serialize() const;
-
     static BfvPlaintext deserialize(BytesView data);
 
 private:
     friend class BfvContext;
-
-    void sync_metadata();
-
-    Metadata _metadata{0, 1, 0, 0, 0, 1.0};
 };
 
 /**
  * @brief BFV ciphertext class.
  */
-class BfvCiphertext : public Handle {
+class BfvCiphertext : public Ciphertext {
 public:
     BfvCiphertext() = default;
     BfvCiphertext(uint64_t&& h, bool k = false);
     BfvCiphertext(const BfvParameter& param, int level, int degree = 1, bool k = false);
-
-    int degree() const;
-
-    /**
-     * Get the level of a BFV ciphertext.
-     * @return The ciphertext level.
-     */
-    int level() const;
-
-    Metadata metadata() const;
-
-    /**
-     * Serialize a BFV ciphertext.
-     * @return The serialized binary data.
-     */
-    Bytes serialize() const;
 
     static BfvCiphertext deserialize(BytesView data);
 
@@ -142,10 +109,6 @@ public:
 
 private:
     friend class BfvContext;
-
-    void sync_metadata();
-
-    Metadata _metadata{0, 1, 1, 0, 0, 1.0};
 };
 
 /**

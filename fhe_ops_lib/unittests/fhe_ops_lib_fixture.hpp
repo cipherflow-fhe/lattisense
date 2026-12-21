@@ -18,10 +18,15 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
+#include "mpcomm/mpcomm.h"
+#include "multiparty/mpbfv/bfv.h"
+#include "multiparty/mpckks/ckks.h"
 #include "schemes/bfv/bfv.h"
 #include "schemes/ckks/ckks.h"
+#include "test_utils.h"
 
 using namespace fhe_ops_lib;
 using namespace std;
@@ -96,4 +101,43 @@ public:
         : param(P::create()),
           ctx(CkksContext::create_random_context(param, EncryptorType::PUBLIC_KEY, P::compressed_keys)),
           level(param.max_level()), scale(param.default_scale()) {}
+};
+
+struct MultipartyBfvFixture {
+protected:
+    inline static const mpcomm::Peers peers{{0, "127.0.0.1:23147"}, {1, "127.0.0.1:23148"}, {2, "127.0.0.1:23149"}};
+    static constexpr double noise_sigma = 3.2;
+    BfvParameter param;
+
+    template <typename Func> void run_bfv_parties(Func run) const {
+        run_parties(peers.size(), [&](std::size_t id) {
+            const mpcomm::Endpoint endpoint(id, peers);
+            auto task = endpoint.create_task(1);
+            auto context = MultipartyBfvContext::create_random_context(param, task, noise_sigma);
+            run(id, context);
+        });
+    }
+
+public:
+    MultipartyBfvFixture() : param(BfvTestParams::create()) {}
+};
+
+struct MultipartyCkksFixture {
+protected:
+    inline static const mpcomm::Peers peers{{0, "127.0.0.1:23150"}, {1, "127.0.0.1:23151"}, {2, "127.0.0.1:23152"}};
+    static constexpr double noise_sigma = 3.2;
+    CkksParameter param;
+
+    template <typename Func> void run_ckks_parties(Func run) const {
+        run_parties(peers.size(), [&](std::size_t id) {
+            const mpcomm::Endpoint endpoint(id, peers);
+            auto task = endpoint.create_task(1);
+            auto context = MultipartyCkksContext::create_random_context(param, task, noise_sigma);
+            run(id, context);
+        });
+    }
+
+public:
+    MultipartyCkksFixture()
+        : param(CkksParameter::create_parameter(14, GENERATE(RingType::Standard, RingType::ConjugateInvariant))) {}
 };

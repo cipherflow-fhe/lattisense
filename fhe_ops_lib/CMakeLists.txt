@@ -1,4 +1,8 @@
 set(FHE_OPS_LIB_SRCS
+    multiparty/collective_keygen.cpp
+    multiparty/mpbfv/bfv.cpp
+    multiparty/mpckks/ckks.cpp
+    multiparty/common.cpp
     schemes/base/types.cpp
     schemes/bfv/bfv.cpp
     schemes/ckks/ckks.cpp
@@ -22,7 +26,10 @@ if(TARGET go_libs)
     add_dependencies(fhe_ops_lib_obj go_libs)
 endif()
 
+target_link_libraries(fhe_ops_lib_obj PRIVATE mpcomm)
+
 add_library(fhe_ops_lib SHARED $<TARGET_OBJECTS:fhe_ops_lib_obj>)
+target_link_libraries(fhe_ops_lib PUBLIC mpcomm)
 target_include_directories(fhe_ops_lib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/lattigo/go_sdk/
@@ -34,7 +41,8 @@ if(WIN32)
     # c-shared (.dll) is not built on Windows because bridge_func is unresolved
     # during Go's link phase (it's defined in bridge.c on the C++ side).
     target_link_libraries(fhe_ops_lib PUBLIC
-        ${CMAKE_CURRENT_SOURCE_DIR}/lattigo/go_sdk/liblattigo.a ws2_32 winmm)
+        ${CMAKE_CURRENT_SOURCE_DIR}/lattigo/go_sdk/liblattigo.a ws2_32 winmm
+        PRIVATE bcrypt)
     set_target_properties(fhe_ops_lib PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 else()
     target_link_libraries(fhe_ops_lib PUBLIC

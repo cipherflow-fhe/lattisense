@@ -19,8 +19,11 @@
 #ifndef FHE_OPS_LIB_COMMON_TYPES_H
 #define FHE_OPS_LIB_COMMON_TYPES_H
 
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <inttypes.h>
 #include <memory>
 #include <utility>
@@ -39,6 +42,10 @@ extern "C" {
 // universally is simpler. liblattigo_sanitized.h is generated alongside liblattigo.h
 // by the go_libs build step.
 #include "lattigo/go_sdk/liblattigo_sanitized.h"
+}
+
+namespace mpcomm {
+class Task;
 }
 
 namespace fhe_ops_lib {
@@ -164,6 +171,61 @@ protected:
     bool _keep;
 };
 
+class Plaintext : public Handle {
+public:
+    bool is_ringt() const {
+        return _metadata.is_ringt != 0;
+    }
+    bool is_batched() const {
+        return _metadata.is_batched != 0;
+    }
+    int level() const {
+        return _metadata.level;
+    }
+    Metadata metadata() const {
+        return _metadata;
+    }
+    Bytes serialize() const;
+
+protected:
+    Plaintext() = default;
+    Plaintext(uint64_t&& h, bool k) : Handle(std::move(h), k) {}
+    Plaintext(Plaintext&&) = default;
+    Plaintext& operator=(Plaintext&&) = default;
+
+    void sync_metadata();
+
+    Metadata _metadata{0, 1, 0, 0, 0, 1.0};
+};
+
+class Ciphertext : public Handle {
+public:
+    int degree() const {
+        return _metadata.degree;
+    }
+    int level() const {
+        return _metadata.level;
+    }
+    Metadata metadata() const {
+        return _metadata;
+    }
+    Bytes serialize() const;
+
+protected:
+    Ciphertext() = default;
+    Ciphertext(uint64_t&& h, bool k) : Handle(std::move(h), k) {}
+    Ciphertext(Ciphertext&&) = default;
+    Ciphertext& operator=(Ciphertext&&) = default;
+
+    void sync_metadata();
+
+    Metadata _metadata{0, 1, 1, 0, 0, 1.0};
+
+private:
+    friend class KeySwitchProtocol;
+    friend class PublicKeySwitchProtocol;
+};
+
 class Parameter;
 class KeyGenerator;
 
@@ -182,6 +244,9 @@ public:
     PublicKey() = default;
     using Handle::Handle;
     PublicKey(const KeyGenerator& key_generator, const SecretKey& secret_key);
+    // Every group member uses matching parameters, its own secret share, and the same task ID.
+    // The constructor jointly samples fresh public randomness and keeps the local share for subsequent rounds.
+    PublicKey(const Parameter& params, const SecretKey& local_secret_key_share, const mpcomm::Task& task);
 
     Bytes serialize() const;
 
@@ -250,6 +315,8 @@ public:
     RelinKey() = default;
     RelinKey(uint64_t&& h, bool k = false, bool compressed = false);
     RelinKey(const KeyGenerator& key_generator, const SecretKey& secret_key, int level, bool compressed = false);
+    // Every group member uses matching parameters, its own secret share, and the same task on channel 0.
+    RelinKey(const Parameter& params, const SecretKey& local_secret_key_share, const mpcomm::Task& task);
 
     RelinKey copy() const;
 
@@ -273,6 +340,11 @@ class GaloisKey : public Handle {
 public:
     GaloisKey() = default;
     GaloisKey(uint64_t&& h, bool k = false, bool compressed = false);
+    // Every group member uses its own secret share and agrees on parameters, Galois element and task.
+    GaloisKey(const Parameter& params,
+              const SecretKey& local_secret_key_share,
+              uint64_t galois_element,
+              const mpcomm::Task& task);
 
     GaloisKey copy() const;
 

@@ -20,7 +20,9 @@
 
 #include <algorithm>
 #include <complex>
+#include <cstddef>
 #include <cstdint>
+#include <future>
 #include <vector>
 
 #include "catch.hpp"
@@ -109,4 +111,16 @@ void verify_ckks_precision(fhe_ops_lib::CkksContext& ctx,
 
     REQUIRE(stats.AVGLog2Prec.Real >= static_cast<double>(log2_min_prec));
     REQUIRE(stats.AVGLog2Prec.Imag >= static_cast<double>(log2_min_prec));
+}
+
+// Each party runs its full protocol before the caller checks the results.
+template <typename Func> void run_parties(std::size_t count, Func run) {
+    std::vector<std::future<void>> parties;
+    parties.reserve(count);
+    for (std::size_t id = 0; id < count; ++id) {
+        parties.emplace_back(std::async(std::launch::async, [&, id] { run(id); }));
+    }
+    for (auto& party : parties) {
+        party.get();
+    }
 }
