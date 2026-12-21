@@ -36,7 +36,7 @@ template <typename RunFunc> void run_bfv_backends(MultipartyBfvFixture& fixture,
 
 }  // namespace
 
-TEST_CASE_METHOD(MultipartyBfvFixture, "BFV collective refresh", "[.multiparty][bfv][refresh]") {
+TEST_CASE_METHOD(MultipartyBfvFixture, "BFV collective refresh", "[multiparty][bfv][refresh]") {
     run_bfv_backends(*this, "BFV_collective_refresh",
                      [&](std::size_t id, MultipartyBfvContext& context, auto& project) {
                          auto [expected, x] = shared_input(context, 0);
@@ -53,7 +53,7 @@ TEST_CASE_METHOD(MultipartyBfvFixture, "BFV collective refresh", "[.multiparty][
 
 TEST_CASE_METHOD(MultipartyBfvFixture,
                  "BFV collective refresh and relinearization",
-                 "[.multiparty][bfv][refresh][relin]") {
+                 "[multiparty][bfv][refresh][relin]") {
     run_bfv_backends(*this, "BFV_collective_refresh_relin",
                      [&](std::size_t id, MultipartyBfvContext& context, auto& project) {
                          auto [expected, x] = shared_input(context, param.max_level());

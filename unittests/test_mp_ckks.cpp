@@ -53,7 +53,7 @@ void run_ckks_backends(MultipartyCkksFixture& fixture, const std::string& name, 
 
 }  // namespace
 
-TEST_CASE_METHOD(MultipartyCkksFixture, "CKKS collective refresh parties", "[.multiparty][ckks][refresh]") {
+TEST_CASE_METHOD(MultipartyCkksFixture, "CKKS collective refresh parties", "[multiparty][ckks][refresh]") {
     run_ckks_backends(*this, "CKKS_collective_refresh/level_4",
                       [&](std::size_t id, MultipartyCkksContext& context, auto& project) {
                           auto [expected, x] = shared_input(context, 5);
@@ -72,7 +72,7 @@ TEST_CASE_METHOD(MultipartyCkksFixture, "CKKS collective refresh parties", "[.mu
 
 TEST_CASE_METHOD(MultipartyCkksFixture,
                  "CKKS collective refresh and relinearization",
-                 "[.multiparty][ckks][refresh][relin]") {
+                 "[multiparty][ckks][refresh][relin]") {
     run_ckks_backends(*this, "CKKS_collective_refresh_relin",
                       [&](std::size_t id, MultipartyCkksContext& context, auto& project) {
                           auto [a, x] = shared_input(context, param.max_level());
@@ -89,8 +89,8 @@ TEST_CASE_METHOD(MultipartyCkksFixture,
 }
 
 TEST_CASE_METHOD(MultipartyCkksFixture,
-                 "CKKS collective refresh with relinearization, rotations and custom plaintext weights",
-                 "[.multiparty][ckks][refresh][relin][rotate][cmp][custom]") {
+                 "CKKS collective refresh with relin, rotations and custom weights",
+                 "[multiparty][ckks][refresh][relin][rotate][cmp][custom]") {
     const auto encode_weights = [](ExecutionContext& ctx, std::unordered_map<NodeId, std::any>& data,
                                    const ComputeNode& node) {
         auto* context = ctx.get_arithmetic_context<CkksContext>();
