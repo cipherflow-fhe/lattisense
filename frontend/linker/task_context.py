@@ -55,6 +55,7 @@ class _TaskContext:
     outputs: list
 
     # Signature components (raw data, not JSON)
+    sk_share_sig: int
     rlk_sig: int  # -1 if no relinearization key
     glk_sig: dict  # galois_element -> level
     glk_order: list[int]  # galois elements in graph input order
@@ -165,11 +166,17 @@ class _TaskContext:
             ckks_btp_evk_sig[k] = v.metadata.level
             all_inputs.append(v)
 
+        sk_share_sig = -1
+        if 'sk_share' in evk_node_dict:
+            sk_share_sig = evk_node_dict['sk_share'].metadata.level
+            all_inputs.append(evk_node_dict['sk_share'])
+
         return cls(
             name=name,
             algorithm=algorithm,
             inputs=all_inputs,
             outputs=output_nodes,
+            sk_share_sig=sk_share_sig,
             rlk_sig=rlk_sig,
             glk_sig=glk_sig,
             glk_order=glk_order,

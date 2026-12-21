@@ -36,6 +36,7 @@ class Processor(Enum):
 random_ids = set()
 
 GALOIS_GEN = 5
+RUNTIME_NUM_THREADS = 32  # CPU pool size and number of refresh channels shared by all parties.
 
 
 class Algo(Enum):
@@ -56,6 +57,7 @@ class DataType(Enum):
     Plaintext = 'pt'
     Ciphertext = 'ct'
     EvaluationKey = 'evk'
+    SecretKeyShare = 'sk_share'
     RelinKey = 'rlk'
     GaloisKey = 'glk'
 
@@ -73,11 +75,31 @@ class OperationType(Enum):
     CmpacSum = 'cmpac_sum'
     CmpSum = 'cmp_sum'
     Bootstrap = 'bootstrap'
+    CollectiveRefresh = 'collective_refresh'
     EncodeRingt = 'encode_ringt'
     ExportToAbi = 'export_to_abi'
     ImportFromAbi = 'import_from_abi'
     LoadToBackend = 'load_to_backend'
     StoreFromBackend = 'store_from_backend'
+
+
+@dataclass
+class LocalPartyConfig:
+    """Local party ID and the TCP addresses of all parties, including this one."""
+
+    party_id: int
+    peers: dict[int, str]  # Party ID -> host:port
+    evaluator_party_id: int
+
+    def __post_init__(self) -> None:
+        if self.party_id not in self.peers:
+            raise ValueError(f'Local party {self.party_id} is missing from the peer list.')
+        if self.evaluator_party_id not in self.peers:
+            raise ValueError(f'Evaluator party {self.evaluator_party_id} is missing from the peer list.')
+
+    @property
+    def party_count(self) -> int:
+        return len(self.peers)
 
 
 @dataclass
@@ -170,8 +192,8 @@ class BfvParam(Param):
         self.t: int = -1
 
     @classmethod
-    def create_default_param(cls, log_n: int):
-        instance = cls(log_n)
+    def create_default_param(cls, log_n: int, **kwargs):
+        instance = cls(log_n, **kwargs)
 
         param_json = instance._load_parameter()
 
@@ -186,8 +208,8 @@ class BfvParam(Param):
         return instance
 
     @classmethod
-    def create_custom_param(cls, log_n: int, q: List[int], p: List[int], t: int):
-        instance = cls(log_n)
+    def create_custom_param(cls, log_n: int, q: List[int], p: List[int], t: int, **kwargs):
+        instance = cls(log_n, **kwargs)
         instance.q = q
         instance.p = p
         instance.t = t
@@ -218,9 +240,9 @@ class CkksParam(Param):
 
     @classmethod
     def create_default_param(
-        cls, log_n: int, ring_type: RingType = RingType.Standard, enable_bootstrapping: bool = False
+        cls, log_n: int, ring_type: RingType = RingType.Standard, enable_bootstrapping: bool = False, **kwargs
     ):
-        instance = cls(log_n)
+        instance = cls(log_n, **kwargs)
         instance._param_category = 'bootstrapped' if enable_bootstrapping else 'non-bootstrapped'
         instance.enable_bootstrapping = enable_bootstrapping
 
@@ -240,9 +262,15 @@ class CkksParam(Param):
 
     @classmethod
     def create_custom_param(
-        cls, log_n: int, q: List[int], p: List[int], log_scale: int = 0, ring_type: RingType = RingType.Standard
+        cls,
+        log_n: int,
+        q: List[int],
+        p: List[int],
+        log_scale: int = 0,
+        ring_type: RingType = RingType.Standard,
+        **kwargs,
     ):
-        instance = cls(log_n, log_scale)
+        instance = cls(log_n, log_scale, **kwargs)
         instance.q = q
         instance.p = p
         instance.max_level = len(q) - 1
@@ -255,6 +283,64 @@ class CkksParam(Param):
         d['enable_bootstrapping'] = self.enable_bootstrapping
         d['ring_type'] = int(self.ring_type)
         return d
+
+
+class _MultipartyParamMixin:
+    def __init__(self, *args, noise_flooding_sigma: float, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.noise_flooding_sigma = noise_flooding_sigma
+        self.local_party_config: LocalPartyConfig | None = None
+
+    @property
+    def noise_flooding_sigma(self) -> float:
+        return self._noise_flooding_sigma
+
+    @noise_flooding_sigma.setter
+    def noise_flooding_sigma(self, sigma: float) -> None:
+        if type(sigma) not in (int, float) or sigma <= 0 or not math.isfinite(sigma * sigma):
+            raise ValueError('Multiparty tasks require a finite, positive noise_flooding_sigma.')
+        self._noise_flooding_sigma = float(sigma)
+
+    def set_local_party_config(self, config: LocalPartyConfig | None) -> None:
+        self.local_party_config = config
+
+    def to_json_dict(self) -> dict:
+        result = super().to_json_dict()
+        result['noise_flooding_sigma'] = self.noise_flooding_sigma
+        return result
+
+
+class MultipartyBfvParam(_MultipartyParamMixin, BfvParam):
+    """BFV parameters for multiparty tasks. Both factories require noise_flooding_sigma."""
+
+
+class MultipartyCkksParam(_MultipartyParamMixin, CkksParam):
+    """CKKS parameters for multiparty tasks. Both factories require noise_flooding_sigma."""
+
+    def set_local_party_config(self, config: LocalPartyConfig | None) -> None:
+        super().set_local_party_config(config)
+        if config is not None:
+            self.enable_bootstrapping = False
+
+    def get_minimum_level_for_refresh(self, scale: float) -> int:
+        """Return the minimum collective refresh input level for the ciphertext scale."""
+        if self.local_party_config is None:
+            raise ValueError('CKKS refresh requires a local party configuration.')
+        party_count = self.local_party_config.party_count
+        if not math.isfinite(scale) or scale < 1:
+            raise ValueError('CKKS refresh scale must be finite and at least one.')
+        if party_count < 2:
+            raise ValueError('CKKS refresh requires at least two parties.')
+
+        # Match Lattigo's 128-bit statistical masking bound.
+        log_bound = 128 + math.ceil(math.log2(scale))
+        max_bound = math.ceil(log_bound + math.log2(party_count))
+        log_q = 0.0
+        for level, modulus in enumerate(self.q):
+            log_q += math.log2(modulus)
+            if log_q >= max_bound:
+                return level
+        raise ValueError('CKKS modulus chain is too short for refresh at this scale and party count.')
 
 
 class Argument:
@@ -524,6 +610,11 @@ class EvaluationKeyNode(FheDataNode):
             self.key_role = key_role
 
 
+class SecretKeyShareNode(EvaluationKeyNode):
+    def __init__(self, level: int) -> None:
+        super().__init__(id='sk_share', level=level, type=DataType.SecretKeyShare)
+
+
 class RelinKeyNode(EvaluationKeyNode):
     """
     @class RelinKeyNode
@@ -618,6 +709,8 @@ class FheComputeNode(ComputeNode):
             d['use_naf_decomposed_rotation_keys'] = self.use_naf_decomposed_rotation_keys
         elif isinstance(self, DropLevelNode):
             d['drop_level'] = self.drop_level
+        elif isinstance(self, CollectiveRefreshNode):
+            d['output_party_id'] = self.output_party_id
         elif isinstance(self, (CmpSumComputeNode, CmpacSumComputeNode)):
             d['sum_cnt'] = self.sum_cnt
         if hasattr(self, 'scalar'):
@@ -723,8 +816,15 @@ class ConjugateNode(FheComputeNode):
         super().__init__(type=OperationType.Conjugate)
 
 
+class CollectiveRefreshNode(FheComputeNode):
+    def __init__(self, output_party_id: int) -> None:
+        super().__init__(type=OperationType.CollectiveRefresh)
+        self.output_party_id = output_party_id
+
+
 KEY_DATA_TYPES: frozenset[DataType] = frozenset(
     {
+        DataType.SecretKeyShare,
         DataType.RelinKey,
         DataType.GaloisKey,
         DataType.EvaluationKey,

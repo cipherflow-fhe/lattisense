@@ -157,6 +157,7 @@ def serialize_signature(ctx: _TaskContext) -> dict:
         'algorithm': ctx.algorithm.value,
         'key': {
             'rlk': ctx.rlk_sig,
+            'sk_share': ctx.sk_share_sig,
             'glk': ctx.glk_sig,
             'glk_order': ctx.glk_order,
         },

@@ -31,6 +31,7 @@ from frontend.types import (
     CkksPlaintextNode,
     CmpSumComputeNode,
     CmpacSumComputeNode,
+    CollectiveRefreshNode,
     ConjugateNode,
     CustomComputeNode,
     CustomDataNode,
@@ -42,10 +43,14 @@ from frontend.types import (
     FheDataNode,
     GALOIS_GEN,
     GaloisKeyNode,
+    RUNTIME_NUM_THREADS,
+    MultipartyBfvParam,
+    MultipartyCkksParam,
     OperationType,
     Param,
     Processor,
     RelinKeyNode,
+    SecretKeyShareNode,
     RingType,
     RotateColNode,
     RotateRowNode,
@@ -910,6 +915,53 @@ def custom_compute(
     return
 
 
+def collective_refresh(
+    x: BfvCiphertextNode | CkksCiphertextNode, output_id: Optional[str] = None
+) -> BfvCiphertextNode | CkksCiphertextNode:
+    """Add a CPU collective refresh whose result is returned to the computing party.
+
+    For CKKS, check the input level using the graph's ciphertext scale and the
+    configured party count. The runtime still checks the actual values.
+    """
+    if g_param is None:
+        raise RuntimeError('Please call set_fhe_param() before using collective_refresh.')
+    if not isinstance(x, (BfvCiphertextNode, CkksCiphertextNode)) or x.type != DataType.Ciphertext:
+        raise ValueError('collective_refresh requires a BFV or CKKS ciphertext.')
+    if x.metadata.degree != 1:
+        raise ValueError('collective_refresh requires a degree-1 ciphertext.')
+    if not 0 <= x.metadata.level <= g_param.max_level:
+        raise ValueError('collective_refresh input level is outside the parameter range.')
+    if not isinstance(g_param, (MultipartyBfvParam, MultipartyCkksParam)):
+        raise ValueError('collective_refresh requires MultipartyBfvParam or MultipartyCkksParam.')
+    if g_param.local_party_config is None:
+        raise ValueError('collective_refresh requires a local party configuration.')
+    if isinstance(g_param, MultipartyCkksParam):
+        min_level = g_param.get_minimum_level_for_refresh(x.metadata.scale)
+        if x.metadata.level < min_level:
+            raise ValueError(f'CKKS refresh requires input level >= {min_level}, got {x.metadata.level}.')
+
+    sk_share = 'sk_share'
+    global g_evk_node_dict
+    if sk_share not in g_evk_node_dict:
+        g_evk_node_dict[sk_share] = SecretKeyShareNode(level=g_param.max_level)
+    elif g_param.max_level > g_evk_node_dict[sk_share].metadata.level:
+        g_evk_node_dict[sk_share].metadata.level = g_param.max_level
+    op = CollectiveRefreshNode(g_param.local_party_config.evaluator_party_id)
+    g_dag.add_edges_from([(x, op), (g_evk_node_dict[sk_share], op)])
+
+    z = type(x)(
+        level=g_param.max_level,
+        id=random_id() if output_id is None else output_id,
+        log_slots=x.metadata.log_slots,
+    )
+    z.metadata = x.metadata.copy()
+    z.metadata.level = g_param.max_level
+    if isinstance(g_param, MultipartyCkksParam):
+        z.metadata.scale = g_param.default_scale
+    g_dag.add_edge(op, z)
+    return z
+
+
 def process_custom_task(
     input_args: list[Argument] | None = None,
     output_args: list[Argument] | None = None,
@@ -1002,6 +1054,19 @@ def process_custom_task(
         with open(os.path.join(output_instruction_path, 'fhe_parameter.json'), 'w', encoding='utf-8') as f:
             json.dump(g_param.to_json_dict(), f, indent=4)
 
+        if isinstance(g_param, (MultipartyBfvParam, MultipartyCkksParam)) and g_param.local_party_config is not None:
+            local_party_config = g_param.local_party_config
+            with open(os.path.join(output_instruction_path, 'local_party_config.json'), 'w', encoding='utf-8') as f:
+                json.dump(
+                    {
+                        'party_id': local_party_config.party_id,
+                        'evaluator_party_id': local_party_config.evaluator_party_id,
+                        'peers': local_party_config.peers,
+                    },
+                    f,
+                    indent=4,
+                )
+
         with open(os.path.join(output_instruction_path, 'task_signature.json'), 'w', encoding='utf-8') as f:
             json.dump(serialize_signature(ctx), f, indent=4)
 
@@ -1021,6 +1086,8 @@ def process_custom_task(
                 meta=_meta,
                 use_ops=True,
             )
+            if ctx.sk_share_sig >= 0:
+                compiled['num_threads'] = RUNTIME_NUM_THREADS
             with open(os.path.join(output_instruction_path, 'compiled_mega_ag.json'), 'w', encoding='utf-8') as f:
                 json.dump(compiled, f, indent=2)
 

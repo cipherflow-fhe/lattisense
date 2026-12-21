@@ -102,11 +102,11 @@ def _insert_backend_bridges(
         handle → EXPORT_TO_ABI → c_struct → LOAD_TO_BACKEND → backend_data
         → backend consumers
 
-    Case 2: Backend-produced data with custom consumers or is output
+    Case 2: Backend-produced data with host consumers or is output
         backend_data → STORE_FROM_BACKEND → c_struct
                      → IMPORT_FROM_ABI → handle / output
 
-    Case 3: Custom-produced Handle that is graph output
+    Case 3: Host-produced Handle that is graph output
         concrete → IMPORT_FROM_ABI → output_node
     """
     original_data_nodes = [n for n in dag.nodes() if is_data_node(n)]
@@ -118,13 +118,13 @@ def _insert_backend_bridges(
         is_backend_data = _is_backend_data(dag, data_node)
 
         consumers = list(dag.successors(data_node))
-        backend_consumers = [c for c in consumers if not is_custom_compute(c)]
-        custom_consumers = [c for c in consumers if is_custom_compute(c)]
+        backend_consumers = [c for c in consumers if not _is_host_compute(c)]
+        host_consumers = [c for c in consumers if _is_host_compute(c)]
 
         # Case 0: Custom DATA input node
         if is_input and is_custom_data:
             c_struct = export_to_abi(dag, data_node)
-            _redirect_consumers(dag, data_node, c_struct, custom_consumers + backend_consumers)
+            _redirect_consumers(dag, data_node, c_struct, host_consumers + backend_consumers)
             continue
 
         # Case 1: Handle with backend consumers
@@ -144,8 +144,8 @@ def _insert_backend_bridges(
 
             _redirect_consumers(dag, data_node, backend_data, backend_consumers)
 
-        # Case 2: Backend-produced data with custom consumers or is output
-        if is_backend_data and (custom_consumers or is_output):
+        # Case 2: Backend-produced data with host consumers or is output
+        if is_backend_data and (host_consumers or is_output):
             original_producers = list(dag.predecessors(data_node))
 
             if isinstance(data_node, BackendDataNode):
@@ -171,17 +171,20 @@ def _insert_backend_bridges(
             else:
                 handle = ABIDataNode.create_from(data_node)
                 import_from_abi(dag, c_struct, handle)
-                _redirect_consumers(dag, data_node, handle, custom_consumers)
+                _redirect_consumers(dag, data_node, handle, host_consumers)
 
             _redirect_consumers(dag, data_node, backend_data, backend_consumers)
 
-        # Case 3: Custom-produced Handle that is graph output (not an input)
+        # Case 3: Host-produced Handle that is graph output (not an input)
         if is_frontend_handle and is_output and not is_input:
             original_producers = list(dag.predecessors(data_node))
+            # Include the export bridge inserted by Case 1, if any.
+            original_consumers = list(dag.successors(data_node))
 
             concrete = ABIDataNode.create_from(data_node)
             import_from_abi(dag, concrete, data_node)
             _redirect_producers(dag, data_node, concrete, original_producers)
+            _redirect_consumers(dag, data_node, concrete, original_consumers)
 
 
 # ---------------------------------------------------------------------------
@@ -261,15 +264,14 @@ def _redirect_producers(dag: nx.DiGraph, old_node, new_node, producers: list | N
             dag.add_edge(p, s)
 
 
-def _is_frontend_handle(dag: nx.DiGraph, data_node) -> bool:
-    """True if data_node is a frontend Handle.
+def _is_host_compute(node) -> bool:
+    return is_custom_compute(node) or node.type == OperationType.CollectiveRefresh
 
-    A data node is a frontend Handle if:
-    - it has no producer compute node (external input), OR
-    - its producer is a custom compute node.
-    """
+
+def _is_frontend_handle(dag: nx.DiGraph, data_node) -> bool:
+    """True for an external input or a Handle produced by a host compute node."""
     preds = list(dag.predecessors(data_node))
-    return not preds or is_custom_compute(preds[0])
+    return not preds or _is_host_compute(preds[0])
 
 
 def _is_backend_data(dag: nx.DiGraph, data_node) -> bool:
@@ -282,7 +284,7 @@ def _is_backend_data(dag: nx.DiGraph, data_node) -> bool:
         return False
 
     producer = preds[0]
-    return is_compute_node(producer) and not is_custom_compute(producer) and not is_bridge_compute(producer)
+    return is_compute_node(producer) and not _is_host_compute(producer) and not is_bridge_compute(producer)
 
 
 # ---------------------------------------------------------------------------
@@ -292,9 +294,8 @@ def _is_backend_data(dag: nx.DiGraph, data_node) -> bool:
 
 def compute_runs_on_cpu(node, processor: Processor) -> bool:
     """Return whether a single op should execute on CPU for this processor layout."""
-    custom = is_custom_compute(node)
     if processor == Processor.CPU:
         return True
     if processor == Processor.GPU:
-        return True if custom else node.type in (OperationType.ExportToAbi, OperationType.ImportFromAbi)
+        return _is_host_compute(node) or node.type in (OperationType.ExportToAbi, OperationType.ImportFromAbi)
     raise ValueError(f'Unsupported processor for task placement: {processor!r}')
