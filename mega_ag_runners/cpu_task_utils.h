@@ -33,10 +33,13 @@
 #include <unordered_map>
 #include <chrono>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <cstdio>
 #include <exception>
 #include "nlohmann/json.hpp"
+#include "../fhe_ops_lib/multiparty/mpbfv/bfv.h"
+#include "../fhe_ops_lib/multiparty/mpckks/ckks.h"
 #include "../fhe_ops_lib/schemes/bfv/bfv.h"
 #include "../fhe_ops_lib/schemes/ckks/ckks.h"
 #include "../lib/thread_pool/BS_thread_pool.hpp"
@@ -70,6 +73,7 @@ using namespace fhe_ops_lib;
  *                   For bootstrap: enable_bootstrapping; the circuit degree is
  *                   residual log_n + 1
  * @param context Output unique_ptr to store the created context
+ * @param task Borrowed communication task for multiparty execution; requires noise_flooding_sigma in param_json.
  *
  * @note This function unifies the following implementations:
  *       - cpu_wrapper::init_context
@@ -77,7 +81,18 @@ using namespace fhe_ops_lib;
  *       - fpga_wrapper::init_bfv_context and init_ckks_context
  */
 template <HEScheme SchemeType, typename TContext>
-void init_context(const nlohmann::json& param_json, std::unique_ptr<TContext>& context) {
+void init_context(const nlohmann::json& param_json, std::unique_ptr<TContext>& context, mpcomm::Task* task = nullptr) {
+    using MultipartyContext =
+        std::conditional_t<SchemeType == HEScheme::BFV, MultipartyBfvContext, MultipartyCkksContext>;
+    auto create_context = [&](const auto& param) -> std::unique_ptr<TContext> {
+        if (task) {
+            const auto noise_flooding_sigma = param_json.at("noise_flooding_sigma").get<double>();
+            return std::make_unique<MultipartyContext>(
+                MultipartyContext::create_empty_context(param, *task, noise_flooding_sigma));
+        }
+        return std::make_unique<TContext>(TContext::create_empty_context(param));
+    };
+
     auto log_n = param_json["log_n"].get<int>();
     auto q = param_json["q"].get<std::vector<uint64_t>>();
     auto p = param_json["p"].get<std::vector<uint64_t>>();
@@ -88,12 +103,11 @@ void init_context(const nlohmann::json& param_json, std::unique_ptr<TContext>& c
         bool enable_bootstrapping = param_json.value("enable_bootstrapping", false);
         CkksParameter param =
             CkksParameter::create_custom_parameter(log_n, log_default_scale, q, p, ring_type, enable_bootstrapping);
-        context = std::make_unique<TContext>(CkksContext::create_empty_context(param));
-
+        context = create_context(param);
     } else if constexpr (SchemeType == HEScheme::BFV) {
         auto t = param_json["t"].get<uint64_t>();
         BfvParameter param = BfvParameter::create_custom_parameter(log_n, t, q, p);
-        context = std::make_unique<TContext>(BfvContext::create_empty_context(param));
+        context = create_context(param);
     }
 }
 

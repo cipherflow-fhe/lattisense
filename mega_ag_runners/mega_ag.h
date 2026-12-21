@@ -88,6 +88,8 @@ enum class OperationType {
     MAC_W_PARTIAL_SUM,
     BOOTSTRAP,
 
+    COLLECTIVE_REFRESH,
+
     // ABI bridge operations (inserted by the Python linker for heterogeneous mode)
     EXPORT_TO_ABI,       // Frontend Handle → ABI C struct (defined in cxx_sdk)
     IMPORT_FROM_ABI,     // ABI C struct → Frontend Handle (defined in cxx_sdk)
@@ -173,6 +175,8 @@ struct ComputeNode {
             bool use_naf_decomposed_rotation_keys = true;
             int32_t sum_cnt = 0;
             int32_t drop_level = 1;
+            uint64_t output_party_id = 0;
+            uint64_t channel_id = 0;
             ScalarType scalar;
             bool has_scalar = false;
         };
@@ -222,6 +226,7 @@ struct MegaAG {
     nlohmann::json parameter;
     Processor processor = Processor::CPU;
     Algo algo;
+    std::optional<uint32_t> num_threads;
 
     /**
      * @brief Load compiled_mega_ag.json and fhe_parameter.json from a task project directory.
@@ -231,7 +236,8 @@ struct MegaAG {
     void bind_abi_bridge_executors(const ExecutorFunc& abi_export,
                                    const ExecutorFunc& abi_import,
                                    const ExecutorFunc& backend_load = {},
-                                   const ExecutorFunc& backend_store = {}) {
+                                   const ExecutorFunc& backend_store = {},
+                                   void (*wrap_bridge)(ComputeNode&) = nullptr) {
         for (auto& item : computes) {
             auto& compute = item.second;
             for (auto& op : compute.ops) {
@@ -243,7 +249,10 @@ struct MegaAG {
                     case OperationType::IMPORT_FROM_ABI: op.executor = abi_import; break;
                     case OperationType::LOAD_TO_BACKEND: op.executor = backend_load; break;
                     case OperationType::STORE_FROM_BACKEND: op.executor = backend_store; break;
-                    default: break;
+                    default: continue;
+                }
+                if (wrap_bridge) {
+                    wrap_bridge(op);
                 }
             }
         }

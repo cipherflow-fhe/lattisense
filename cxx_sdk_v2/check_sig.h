@@ -20,6 +20,8 @@
 #define CHECK_SIG_H
 
 #include "cxx_fhe_task.h"
+#include "multiparty/mpbfv/bfv.h"
+#include "multiparty/mpckks/ckks.h"
 #include "nlohmann/json.hpp"
 #include <map>
 
@@ -28,13 +30,15 @@ namespace lattisense {
 // Type mapping declarations
 inline std::map<CxxArgumentType, std::string> cxx_argument_type_str_map = {
     {CxxArgumentType::RELIN_KEY, "rlk"},      {CxxArgumentType::GALOIS_KEY, "glk"},
-    {CxxArgumentType::EVALUATION_KEY, "evk"}, {CxxArgumentType::PLAINTEXT, "pt"},
-    {CxxArgumentType::CIPHERTEXT, "ct"},      {CxxArgumentType::CUSTOM, "custom"},  // Generic name for custom types
+    {CxxArgumentType::EVALUATION_KEY, "evk"}, {CxxArgumentType::SECRET_KEY_SHARE, "sk_share"},
+    {CxxArgumentType::PLAINTEXT, "pt"},       {CxxArgumentType::CIPHERTEXT, "ct"},
+    {CxxArgumentType::CUSTOM, "custom"},  // Generic name for custom types
 };
 
 inline std::map<std::string, CxxArgumentType> str_cxx_argument_type_map = {
-    {"rlk", CxxArgumentType::RELIN_KEY}, {"glk", CxxArgumentType::GALOIS_KEY}, {"evk", CxxArgumentType::EVALUATION_KEY},
-    {"pt", CxxArgumentType::PLAINTEXT},  {"ct", CxxArgumentType::CIPHERTEXT},
+    {"rlk", CxxArgumentType::RELIN_KEY},      {"glk", CxxArgumentType::GALOIS_KEY},
+    {"evk", CxxArgumentType::EVALUATION_KEY}, {"sk_share", CxxArgumentType::SECRET_KEY_SHARE},
+    {"pt", CxxArgumentType::PLAINTEXT},       {"ct", CxxArgumentType::CIPHERTEXT},
 };
 
 /**
@@ -68,7 +72,7 @@ inline void check_with_sig(const CxxVectorArgument& cxx_arg,
         throw std::runtime_error(message);
     }
 
-    if (cxx_arg.level != expected_level) {
+    if (cxx_arg.level >= 0 && cxx_arg.level != expected_level) {
         std::string message = "For argument " + cxx_arg.arg_id + ", expected level is " +
                               std::to_string(expected_level) + ", but input level is " + std::to_string(cxx_arg.level) +
                               ".";
@@ -79,7 +83,7 @@ inline void check_with_sig(const CxxVectorArgument& cxx_arg,
 /**
  * @brief Check if context keys conform to signature requirements
  */
-inline void check_context_for_key_signatures(const FheContext& context, const nlohmann::json& key_signature) {
+inline void check_context_for_key_signatures(FheContext& context, const nlohmann::json& key_signature) {
     int rlk_level_sig = key_signature["rlk"].get<int>();
     if (rlk_level_sig >= 0) {
         const RelinKey& rlk = context.evaluation_key_set().relin_key();
@@ -193,6 +197,25 @@ inline void check_context_for_key_signatures(const FheContext& context, const nl
                 "Bootstrap key evk_sparse_to_dense is required by the task signature but is not set.");
         }
     }
+
+    if (key_signature.contains("sk_share")) {
+        const auto& sk_share_level_sig = key_signature["sk_share"];
+        if (!sk_share_level_sig.is_number_integer() ||
+            (sk_share_level_sig != -1 && sk_share_level_sig != context.parameter().max_level())) {
+            throw std::invalid_argument("sk_share must be -1 or the maximum Q level");
+        }
+        if (sk_share_level_sig >= 0) {
+            const SecretKey* sk_share = nullptr;
+            if (const auto* bfv = dynamic_cast<const MultipartyBfvContext*>(&context)) {
+                sk_share = &bfv->local_secret_key_share();
+            } else if (const auto* ckks = dynamic_cast<const MultipartyCkksContext*>(&context)) {
+                sk_share = &ckks->local_secret_key_share();
+            }
+            if (!sk_share || sk_share->is_empty()) {
+                throw std::runtime_error("Local secret-key share is required by the task signature but is not set.");
+            }
+        }
+    }
 }
 
 /**
@@ -213,8 +236,7 @@ inline void check_parameter(FheContext* context, const nlohmann::json& param_jso
     int expected_n = 1 << param_json["log_n"].get<int>();
     std::vector<uint64_t> expected_q = param_json["q"].get<std::vector<uint64_t>>();
 
-    if (typeid(*context) == typeid(BfvContext)) {
-        BfvContext* bfv_context = static_cast<BfvContext*>(context);
+    if (auto* bfv_context = dynamic_cast<BfvContext*>(context)) {
         const BfvParameter& param = bfv_context->parameter();
 
         if (param.n() != expected_n) {
@@ -258,8 +280,7 @@ inline void check_parameter(FheContext* context, const nlohmann::json& param_jso
                 }
             }
         }
-    } else if (typeid(*context) == typeid(CkksContext)) {
-        CkksContext* ckks_context = static_cast<CkksContext*>(context);
+    } else if (auto* ckks_context = dynamic_cast<CkksContext*>(context)) {
         const CkksParameter& param = ckks_context->parameter();
 
         if (param.n() != expected_n) {
@@ -329,11 +350,11 @@ inline int check_signatures(FheContext* context,
                             const nlohmann::json& task_sig_json,
                             Algo expected_algo) {
     if (expected_algo == Algo::ALGO_BFV) {
-        if (typeid(*context) != typeid(BfvContext)) {
+        if (dynamic_cast<BfvContext*>(context) == nullptr) {
             throw std::runtime_error("Algorithm is BFV but context is not BfvContext");
         }
     } else if (expected_algo == Algo::ALGO_CKKS) {
-        if (typeid(*context) != typeid(CkksContext)) {
+        if (dynamic_cast<CkksContext*>(context) == nullptr) {
             throw std::runtime_error("Algorithm is CKKS but context is not CkksContext");
         }
     } else {
@@ -344,6 +365,9 @@ inline int check_signatures(FheContext* context,
 
     auto data_sig_json = task_sig_json["online"].get<std::vector<nlohmann::json>>();
 
+    if (data_sig_json.size() != cxx_args.size()) {
+        throw std::invalid_argument("Online argument count does not match the task signature");
+    }
     int n_in_args = 0;
 
     for (int i = 0; i < cxx_args.size(); i++) {
@@ -358,6 +382,10 @@ inline int check_signatures(FheContext* context,
             expected_type = str_cxx_argument_type_map[type_str];
         }
 
+        if (expected_type == CxxArgumentType::RELIN_KEY || expected_type == CxxArgumentType::GALOIS_KEY ||
+            expected_type == CxxArgumentType::EVALUATION_KEY || expected_type == CxxArgumentType::SECRET_KEY_SHARE) {
+            throw std::invalid_argument(type_str + " cannot be an online argument");
+        }
         // Level is optional for custom data types
         int expected_level = -1;
         if (data_sig_json[i].contains("level") && !data_sig_json[i]["level"].is_null()) {

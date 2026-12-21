@@ -8,6 +8,7 @@ target_include_directories(cpu_mega_ag_runner_obj PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/../../fhe_ops_lib
     ${CMAKE_CURRENT_SOURCE_DIR}/../../lib
 )
+target_link_libraries(cpu_mega_ag_runner_obj PRIVATE mpcomm)
 target_compile_definitions(cpu_mega_ag_runner_obj PRIVATE
     LATTISENSE_MEM_PROFILE_DIR="${CMAKE_BINARY_DIR}/mem_profile"
 )

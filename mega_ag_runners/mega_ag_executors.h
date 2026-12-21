@@ -51,7 +51,12 @@ void bind_cpu_executor(ComputeNode& node, Algo algorithm);
  * In CPU-only builds: throws runtime error (stub implementation)
  */
 #ifdef LATTISENSE_ENABLE_GPU
+namespace fhe_ops_lib {
+enum class HEScheme;
+}
+
 void bind_gpu_executor(ComputeNode& node, Algo algorithm);
+template <fhe_ops_lib::HEScheme SchemeType> void propagate_gpu_empty_inputs(ComputeNode& node);
 #else
 inline void bind_gpu_executor(ComputeNode& /*node*/, Algo /*algorithm*/) {
     throw std::runtime_error("GPU backend is disabled. Reconfigure with -DLATTISENSE_ENABLE_GPU=ON to enable it.");

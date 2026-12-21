@@ -26,9 +26,9 @@
 #include "mega_ag_executors.h"
 
 const std::unordered_map<std::string, DataType> str_to_datum_type = {
-    {"ct", DataType::TYPE_CIPHERTEXT},  {"pt", DataType::TYPE_PLAINTEXT},       {"rlk", DataType::TYPE_RELIN_KEY},
-    {"glk", DataType::TYPE_GALOIS_KEY}, {"evk", DataType::TYPE_EVALUATION_KEY},
-};
+    {"ct", DataType::TYPE_CIPHERTEXT},      {"pt", DataType::TYPE_PLAINTEXT},
+    {"rlk", DataType::TYPE_RELIN_KEY},      {"glk", DataType::TYPE_GALOIS_KEY},
+    {"evk", DataType::TYPE_EVALUATION_KEY}, {"sk_share", DataType::TYPE_SECRET_KEY_SHARE}};
 
 const std::unordered_map<std::string, OperationType> str_to_operation_type = {
     {"add", OperationType::ADD},
@@ -43,6 +43,7 @@ const std::unordered_map<std::string, OperationType> str_to_operation_type = {
     {"cmp_sum", OperationType::MAC_WO_PARTIAL_SUM},
     {"cmpac_sum", OperationType::MAC_W_PARTIAL_SUM},
     {"bootstrap", OperationType::BOOTSTRAP},
+    {"collective_refresh", OperationType::COLLECTIVE_REFRESH},
     {"export_to_abi", OperationType::EXPORT_TO_ABI},
     {"import_from_abi", OperationType::IMPORT_FROM_ABI},
     {"load_to_backend", OperationType::LOAD_TO_BACKEND},
@@ -85,7 +86,8 @@ static ScalarType parse_scalar_value(const nlohmann::json& value) {
     throw std::runtime_error("Unsupported scalar JSON value");
 }
 
-static ComputeNode::FheProperty parse_fhe_property(const nlohmann::json& value, OperationType op_type) {
+static ComputeNode::FheProperty
+parse_fhe_property(const nlohmann::json& value, OperationType op_type, std::optional<uint32_t> num_threads) {
     ComputeNode::FheProperty fhe_prop;
     fhe_prop.op_type = op_type;
 
@@ -101,6 +103,24 @@ static ComputeNode::FheProperty parse_fhe_property(const nlohmann::json& value, 
             throw std::runtime_error("DROP_LEVEL requires drop_level property");
         }
         extra_prop.drop_level = value["drop_level"].get<int32_t>();
+        has_extra_prop = true;
+    } else if (op_type == OperationType::COLLECTIVE_REFRESH) {
+        const auto party_id = value.find("output_party_id");
+        if (party_id == value.end() || !party_id->is_number_unsigned()) {
+            throw std::runtime_error("COLLECTIVE_REFRESH requires an unsigned integer output_party_id");
+        }
+        extra_prop.output_party_id = party_id->get<uint64_t>();
+        if (!num_threads) {
+            throw std::runtime_error("COLLECTIVE_REFRESH requires top-level num_threads");
+        }
+        const auto channel_id = value.find("channel_id");
+        if (channel_id == value.end() || !channel_id->is_number_unsigned()) {
+            throw std::runtime_error("COLLECTIVE_REFRESH requires an unsigned integer channel_id");
+        }
+        extra_prop.channel_id = channel_id->get<uint64_t>();
+        if (extra_prop.channel_id == 0 || extra_prop.channel_id > *num_threads) {
+            throw std::runtime_error("COLLECTIVE_REFRESH channel_id must be in [1, num_threads]");
+        }
         has_extra_prop = true;
     } else if (op_type == OperationType::MAC_WO_PARTIAL_SUM || op_type == OperationType::MAC_W_PARTIAL_SUM) {
         extra_prop.sum_cnt = value["sum_cnt"].get<int32_t>();
@@ -156,7 +176,7 @@ parse_internal_compute_node(const nlohmann::json& value, const std::string& id, 
             throw std::runtime_error("Unknown operation type: " + json_type);
         }
         op_type = it->second;
-        internal.fhe_prop = parse_fhe_property(value, op_type);
+        internal.fhe_prop = parse_fhe_property(value, op_type, mega_ag.num_threads);
     }
 
     auto input_ids = parse_node_ids(value["inputs"]);
@@ -228,6 +248,13 @@ MegaAG MegaAG::load(const std::string& project_path, Processor processor) {
 
     MegaAG mega_ag;
     mega_ag.processor = processor;
+    if (mega_ag_json.contains("num_threads")) {
+        const auto& count = mega_ag_json.at("num_threads");
+        if (!count.is_number_unsigned() || count.get<uint64_t>() == 0 || count.get<uint64_t>() > 32) {
+            throw std::runtime_error("MegaAG num_threads must be an integer in [1, 32]");
+        }
+        mega_ag.num_threads = count.get<uint32_t>();
+    }
     nlohmann::json& data_json = mega_ag_json["data"];
     nlohmann::json& computes_json = mega_ag_json["compute"];
 
@@ -277,18 +304,17 @@ MegaAG MegaAG::load(const std::string& project_path, Processor processor) {
         if (!value.contains("ops")) {
             throw std::runtime_error("Compiled compute node is missing ops: " + node.id);
         }
+        node.on_cpu = value.value("on_cpu", node.on_cpu);
+        const auto op_processor = node.on_cpu ? Processor::CPU : processor;
         size_t op_index = 0;
         for (const auto& op_json : value["ops"]) {
             const std::string op_id = value["ops"].size() == 1 ? node.id : node.id + ":" + std::to_string(op_index);
-            node.ops.push_back(parse_internal_compute_node(op_json, op_id, mega_ag, processor));
+            node.ops.push_back(parse_internal_compute_node(op_json, op_id, mega_ag, op_processor));
             op_index++;
         }
 
         attach_io_nodes(node, mega_ag, input_ids, output_ids, processor);
 
-        if (value.contains("on_cpu")) {
-            node.on_cpu = value["on_cpu"].get<bool>();
-        }
         if (value.contains("priority")) {
             node.priority = value["priority"].get<int>();
         }
@@ -315,6 +341,31 @@ MegaAG MegaAG::load(const std::string& project_path, Processor processor) {
         mega_ag.data.at(id).is_output = true;
     }
 
+    for (const auto& [id, node] : mega_ag.computes) {
+        for (const auto& op : node.ops) {
+            const auto type = op.fhe_prop ? op.fhe_prop->op_type : OperationType::UNKNOWN;
+            const bool local_bridge = type == OperationType::EXPORT_TO_ABI && op.input_nodes.size() == 1 &&
+                                      op.input_nodes.front()->is_input && op.output_nodes.size() == 1 &&
+                                      op.input_nodes.front()->datum_type == TYPE_SECRET_KEY_SHARE &&
+                                      op.output_nodes.front()->datum_type == TYPE_SECRET_KEY_SHARE;
+            for (const auto* input : op.input_nodes) {
+                if (input->datum_type != TYPE_SECRET_KEY_SHARE) {
+                    continue;
+                }
+                const bool refresh = type == OperationType::COLLECTIVE_REFRESH;
+                const bool allowed = (processor == Processor::CPU && (local_bridge || refresh)) ||
+                                     (processor == Processor::GPU && refresh && input->is_input);
+                if (!node.on_cpu || input->is_output || !allowed) {
+                    throw std::invalid_argument("Secret-key shares are local to CPU collective refresh");
+                }
+            }
+            for (const auto* output : op.output_nodes) {
+                if (output->datum_type == TYPE_SECRET_KEY_SHARE && (!local_bridge || output->is_output)) {
+                    throw std::invalid_argument("Cannot produce or export a secret-key share");
+                }
+            }
+        }
+    }
     mega_ag.parameter = parameter_json;
 
     return mega_ag;

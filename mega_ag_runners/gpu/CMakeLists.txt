@@ -10,7 +10,7 @@ target_include_directories(gpu_mega_ag_runner_obj PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/../../fhe_ops_lib
     ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/
 )
-target_link_libraries(gpu_mega_ag_runner_obj PUBLIC HEonGPU::heongpu CUDA::cudart)
+target_link_libraries(gpu_mega_ag_runner_obj PUBLIC HEonGPU::heongpu CUDA::cudart PRIVATE mpcomm)
 set_target_properties(gpu_mega_ag_runner_obj PROPERTIES
     CUDA_SEPARABLE_COMPILATION ON
     POSITION_INDEPENDENT_CODE ON

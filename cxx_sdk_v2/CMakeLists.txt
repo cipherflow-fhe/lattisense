@@ -8,6 +8,7 @@ target_include_directories(cxx_sdk_v2_obj PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/../fhe_ops_lib
     ${CMAKE_CURRENT_SOURCE_DIR}/../lib/
 )
+target_link_libraries(cxx_sdk_v2_obj PRIVATE mpcomm)
 if(LATTISENSE_ENABLE_GPU)
     target_compile_definitions(cxx_sdk_v2_obj PRIVATE LATTISENSE_ENABLE_GPU)
 endif()

@@ -59,11 +59,15 @@ void bind_cpu_task_custom_executors(fhe_task_handle handle,
 
 void bind_cpu_task_abi_bridge_executors(fhe_task_handle handle, void* abi_export_executor, void* abi_import_executor);
 
+// Borrows an mpcomm::Task only for the synchronous call. Null for single-party execution.
+typedef void* mpcomm_task_handle;
+
 int run_fhe_cpu_task(fhe_task_handle handle,
                      CArgument* input_args,
                      uint64_t n_in_args,
                      CArgument* output_args,
                      uint64_t n_out_args,
+                     mpcomm_task_handle comm_task,
                      progress_callback_t progress_cb,
                      void* user_data);
 
@@ -89,7 +93,8 @@ int run_fhe_gpu_task(fhe_task_handle handle,
                      uint64_t n_out_args,
                      progress_callback_t progress_cb,
                      void* user_data,
-                     int gpu_device);
+                     int gpu_device,
+                     mpcomm_task_handle comm_task);
 
 // ========== FPGA Task Functions ==========
 

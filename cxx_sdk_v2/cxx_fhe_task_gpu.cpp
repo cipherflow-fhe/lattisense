@@ -102,9 +102,16 @@ uint64_t FheTaskGpu::run(FheContext* context,
         c_ud = &progress_cb;
     }
 
-    // Call GPU runner (Handle will be converted via ABI bridge executors in MegaAG)
+    mpcomm_task_handle comm_task = nullptr;
+    if (key_signature.value("sk_share", -1) >= 0) {
+        if (const auto* bfv = dynamic_cast<const MultipartyBfvContext*>(context)) {
+            comm_task = &bfv->task();
+        } else if (const auto* ckks = dynamic_cast<const MultipartyCkksContext*>(context)) {
+            comm_task = &ckks->task();
+        }
+    }
     int ret = run_fhe_gpu_task(task_handle, input_args.data(), input_args.size(), output_args.data(),
-                               output_args.size(), c_cb, c_ud, gpu_device);
+                               output_args.size(), c_cb, c_ud, gpu_device, comm_task);
 
     if (ret == FHE_TASK_CANCELLED) {
         throw TaskCancelledException();

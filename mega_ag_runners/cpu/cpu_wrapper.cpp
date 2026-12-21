@@ -22,8 +22,7 @@
 
 #include "../mega_ag.h"
 #include "../cpu_task_utils.h"
-#include "../../fhe_ops_lib/schemes/bfv/bfv.h"
-#include "../../fhe_ops_lib/schemes/ckks/ckks.h"
+#include "mpcomm/mpcomm.h"
 #include "../../lib/thread_pool/BS_thread_pool.hpp"
 #include "../../lib/gsl/span"
 
@@ -35,6 +34,7 @@ extern "C" {
 #include "../wrapper.h"
 }
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <any>
@@ -47,18 +47,22 @@ namespace cpu_wrapper {
 
 using namespace fhe_ops_lib;
 
-template <HEScheme SchemeType, typename TContext>
-void _run_mega_ag_impl(gsl::span<CArgument> input_args,
-                       gsl::span<CArgument> output_args,
-                       const MegaAG& mega_ag,
-                       ProgressCallback progress_cb = nullptr,
-                       const std::atomic<bool>* cancel_flag = nullptr) {
+template <HEScheme SchemeType>
+void _run_mega_ag(gsl::span<CArgument> input_args,
+                  gsl::span<CArgument> output_args,
+                  const MegaAG& mega_ag,
+                  mpcomm_task_handle comm_task,
+                  ProgressCallback progress_cb,
+                  const std::atomic<bool>* cancel_flag) {
+    using TContext = std::conditional_t<SchemeType == HEScheme::BFV, BfvContext, CkksContext>;
+
+    auto* task = static_cast<mpcomm::Task*>(comm_task);
     std::unique_ptr<TContext> context;
-    init_context<SchemeType, TContext>(mega_ag.parameter, context);
+    init_context<SchemeType>(mega_ag.parameter, context, task);
 
     auto start = std::chrono::high_resolution_clock::now();
 
-    int num_threads = std::min(32, static_cast<int>(std::thread::hardware_concurrency()));
+    const auto num_threads = mega_ag.num_threads.value_or(std::min(32u, std::thread::hardware_concurrency()));
     BS::priority_thread_pool pool(num_threads);
 
     // Extract input handles and build available_data map
@@ -102,21 +106,6 @@ void _run_mega_ag_impl(gsl::span<CArgument> input_args,
 #endif
 }
 
-template <HEScheme SchemeType>
-void _run_mega_ag(gsl::span<CArgument> input_args,
-                  gsl::span<CArgument> output_args,
-                  const MegaAG& mega_ag,
-                  ProgressCallback progress_cb = nullptr,
-                  const std::atomic<bool>* cancel_flag = nullptr) {
-    if constexpr (SchemeType == HEScheme::CKKS) {
-        using TContext = CkksContext;
-        _run_mega_ag_impl<SchemeType, TContext>(input_args, output_args, mega_ag, progress_cb, cancel_flag);
-    } else {
-        using TContext = BfvContext;
-        _run_mega_ag_impl<SchemeType, TContext>(input_args, output_args, mega_ag, progress_cb, cancel_flag);
-    }
-}
-
 class FheCpuTask {
 public:
     FheCpuTask(const std::string& project_path) : mega_ag_(MegaAG::load(project_path, Processor::CPU)) {}
@@ -138,7 +127,10 @@ public:
         }
     }
 
-    int run(gsl::span<CArgument> input_args, gsl::span<CArgument> output_args, ProgressCallback progress_cb = nullptr) {
+    int run(gsl::span<CArgument> input_args,
+            gsl::span<CArgument> output_args,
+            mpcomm_task_handle comm_task,
+            ProgressCallback progress_cb) {
         std::lock_guard<std::mutex> run_lock(run_mutex_);
         auto cancel_flag = std::make_shared<std::atomic<bool>>(false);
         {
@@ -149,10 +141,12 @@ public:
         try {
             switch (mega_ag_.algo) {
                 case Algo::ALGO_BFV:
-                    _run_mega_ag<HEScheme::BFV>(input_args, output_args, mega_ag_, progress_cb, cancel_flag.get());
+                    _run_mega_ag<HEScheme::BFV>(input_args, output_args, mega_ag_, comm_task, progress_cb,
+                                                cancel_flag.get());
                     break;
                 case Algo::ALGO_CKKS:
-                    _run_mega_ag<HEScheme::CKKS>(input_args, output_args, mega_ag_, progress_cb, cancel_flag.get());
+                    _run_mega_ag<HEScheme::CKKS>(input_args, output_args, mega_ag_, comm_task, progress_cb,
+                                                 cancel_flag.get());
                     break;
                 default: throw std::invalid_argument("algo not supported"); break;
             }
@@ -226,6 +220,7 @@ int run_fhe_cpu_task(fhe_task_handle handle,
                      uint64_t n_in_args,
                      CArgument* output_args,
                      uint64_t n_out_args,
+                     mpcomm_task_handle comm_task,
                      progress_callback_t progress_cb,
                      void* user_data) {
     cpu_wrapper::FheCpuTask* task = (cpu_wrapper::FheCpuTask*)handle;
@@ -237,6 +232,6 @@ int run_fhe_cpu_task(fhe_task_handle handle,
     if (progress_cb) {
         cb = [progress_cb, user_data](int completed, int total) { progress_cb(completed, total, user_data); };
     }
-    return task->run(input_arg_span, output_arg_span, cb);
+    return task->run(input_arg_span, output_arg_span, comm_task, cb);
 }
 }  // extern "C"

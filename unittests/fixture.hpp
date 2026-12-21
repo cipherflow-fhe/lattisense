@@ -26,8 +26,11 @@
 #include "schemes/bfv/bfv.h"
 #include "schemes/ckks/ckks.h"
 #include "schemes/ckks/ckks.h"
-#include "cxx_fhe_task.h"
+#include "mpcomm/mpcomm.h"
+#include "multiparty/mpbfv/bfv.h"
+#include "multiparty/mpckks/ckks.h"
 #include "test_config.hpp"
+#include "utils.h"
 
 using namespace lattisense;
 using namespace std;
@@ -211,3 +214,79 @@ public:
 string gpu_base_path = test_config::gpu_base_path;
 
 #endif  // LATTISENSE_ENABLE_GPU
+
+struct MultipartyBfvFixture {
+protected:
+    static constexpr mpcomm::PartyId evaluator = 0;
+    static constexpr mpcomm::PartyId recipient = 1;
+    static constexpr double noise_sigma = 3.2;
+    inline static const mpcomm::Peers peers{{0, "127.0.0.1:9010"}, {1, "127.0.0.1:9011"}, {2, "127.0.0.1:9012"}};
+    const BfvParameter param = BfvTestDefaultParams::create();
+
+public:
+    template <typename Func> void run_bfv_parties(Func run) const {
+        run_parties(peers.size(), [&](std::size_t id) {
+            const mpcomm::Endpoint endpoint(id, peers);
+            auto task = endpoint.create_task(1);
+            auto context = MultipartyBfvContext::create_random_context(param, task, noise_sigma);
+            run(id, context);
+        });
+    }
+
+protected:
+    static BfvTestCt shared_input(MultipartyBfvContext& context, int level) {
+        if (context.party_id() == recipient) {
+            auto input = new_ct(context, level);
+            context.task().broadcast(input.ciphertext.serialize());
+            return input;
+        }
+        return {{}, BfvCiphertext::deserialize(context.task().receive(recipient))};
+    }
+
+    template <typename Ciphertext> static auto decrypt_output(MultipartyBfvContext& context, Ciphertext& output) {
+        if (context.party_id() == evaluator) {
+            context.task().broadcast(output.serialize());
+        } else {
+            output = Ciphertext::deserialize(context.task().receive(evaluator));
+        }
+        return context.decrypt(output, recipient);
+    }
+};
+
+struct MultipartyCkksFixture {
+protected:
+    static constexpr mpcomm::PartyId evaluator = 0;
+    static constexpr mpcomm::PartyId recipient = 1;
+    static constexpr double noise_sigma = 3.2;
+    inline static const mpcomm::Peers peers{{0, "127.0.0.1:9000"}, {1, "127.0.0.1:9001"}, {2, "127.0.0.1:9002"}};
+    const CkksParameter param = CkksTestDefaultParams::create();
+
+public:
+    template <typename Func> void run_ckks_parties(Func run) const {
+        run_parties(peers.size(), [&](std::size_t id) {
+            const mpcomm::Endpoint endpoint(id, peers);
+            auto task = endpoint.create_task(1);
+            auto context = MultipartyCkksContext::create_random_context(param, task, noise_sigma);
+            run(id, context);
+        });
+    }
+
+protected:
+    static CkksRealTestCt shared_input(MultipartyCkksContext& context, int level) {
+        if (context.party_id() == recipient) {
+            auto input = new_real_ct(context, level);
+            context.task().broadcast(input.ciphertext.serialize());
+            return input;
+        }
+        return {{}, CkksCiphertext::deserialize(context.task().receive(recipient))};
+    }
+
+    template <typename Ciphertext> static auto decrypt_output(MultipartyCkksContext& context, Ciphertext& output) {
+        if (context.party_id() == evaluator) {
+            context.task().broadcast(output.serialize());
+        } else {
+            output = Ciphertext::deserialize(context.task().receive(evaluator));
+        }
+        return context.decrypt(output, recipient);
+    }
+};

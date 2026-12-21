@@ -51,6 +51,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 extern "C" {
 #include "../abi/c_structs.h"
@@ -192,6 +193,15 @@ inline ExecutorFunc create_abi_export_executor(Algo algorithm, bool heterogeneou
                             free_evaluation_key(p);
                             free(p);
                         });
+                    break;
+                }
+
+                case DataType::TYPE_SECRET_KEY_SHARE: {
+                    SecretKey* sk_share = static_cast<SecretKey*>(input_ptr.get());
+                    if (heterogeneous_mode || !sk_share || sk_share->is_empty()) {
+                        throw std::invalid_argument("Expected a nonempty local CPU secret-key share");
+                    }
+                    local_data[self.output_nodes[0]->id] = std::shared_ptr<SecretKey>(input_ptr, sk_share);
                     break;
                 }
 
@@ -370,6 +380,15 @@ inline ExecutorFunc create_abi_export_executor(Algo algorithm, bool heterogeneou
                     break;
                 }
 
+                case DataType::TYPE_SECRET_KEY_SHARE: {
+                    SecretKey* sk_share = static_cast<SecretKey*>(input_ptr.get());
+                    if (heterogeneous_mode || !sk_share || sk_share->is_empty()) {
+                        throw std::invalid_argument("Expected a nonempty local CPU secret-key share");
+                    }
+                    local_data[self.output_nodes[0]->id] = std::shared_ptr<SecretKey>(input_ptr, sk_share);
+                    break;
+                }
+
                 case DataType::TYPE_CUSTOM: {
                     CustomData* raw = input_node->is_input ?
                                           static_cast<CustomData*>(input_ptr.get()) :
@@ -447,11 +466,10 @@ inline ExecutorFunc create_abi_import_executor(Algo algorithm, bool heterogeneou
                                 // intermediate data: create new handle then import inplace
                                 int level = input_node->fhe_prop->level;
                                 int degree = input_node->fhe_prop->degree;
-                                auto* bfv_ct = new BfvCiphertext(bfv_ctx->parameter(), level, degree);
+                                auto bfv_ct = std::make_shared<BfvCiphertext>(bfv_ctx->parameter(), level, degree);
                                 CHECK(import_ciphertext(bfv_ctx->parameter().get(), bfv_ct->get(), &source_metadata,
                                                         &target_metadata, c_ct_ptr.get()));
-                                local_data[self.output_nodes[0]->id] =
-                                    std::shared_ptr<BfvCiphertext>(bfv_ct, [](BfvCiphertext* p) { delete p; });
+                                local_data[self.output_nodes[0]->id] = std::move(bfv_ct);
                             }
                         } else {
                             // native handle (BfvCiphertext from custom node): copy to pre-allocated dest
@@ -469,7 +487,9 @@ inline ExecutorFunc create_abi_import_executor(Algo algorithm, bool heterogeneou
                         if (!dest_raw)
                             throw std::runtime_error("CPU IMPORT_FROM_ABI requires pre-allocated dest via other_args");
                         auto sp = std::any_cast<std::shared_ptr<BfvCiphertext>>(local_data.at(input_node->id));
-                        sp->copy(*static_cast<BfvCiphertext*>(dest_raw));
+                        if (!sp->is_empty()) {
+                            sp->copy(*static_cast<BfvCiphertext*>(dest_raw));
+                        }
                         local_data[self.output_nodes[0]->id] = std::shared_ptr<void>(dest_raw, [](void*) {});
                     }
                     break;
@@ -510,11 +530,12 @@ inline ExecutorFunc create_abi_import_executor(Algo algorithm, bool heterogeneou
                                 // intermediate data: create new handle then import inplace
                                 int level = input_node->fhe_prop->level;
                                 int degree = input_node->fhe_prop->degree;
-                                auto* ckks_ct = new CkksCiphertext(ckks_ctx->parameter(), level, degree);
+                                auto ckks_ct = std::make_shared<CkksCiphertext>(ckks_ctx->parameter(), level, degree);
                                 CHECK(import_ciphertext(ckks_ctx->parameter().get(), ckks_ct->get(), &source_metadata,
                                                         &target_metadata, c_ct_ptr.get()));
-                                local_data[self.output_nodes[0]->id] =
-                                    std::shared_ptr<CkksCiphertext>(ckks_ct, [](CkksCiphertext* p) { delete p; });
+                                // Import updates the native handle; refresh also reads the cached C++ scale.
+                                ckks_ct->set_scale(target_metadata.scale);
+                                local_data[self.output_nodes[0]->id] = std::move(ckks_ct);
                             }
                         } else {
                             // native handle (CkksCiphertext from custom node): copy to pre-allocated dest
@@ -532,7 +553,9 @@ inline ExecutorFunc create_abi_import_executor(Algo algorithm, bool heterogeneou
                         if (!dest_raw)
                             throw std::runtime_error("CPU IMPORT_FROM_ABI requires pre-allocated dest via other_args");
                         auto sp = std::any_cast<std::shared_ptr<CkksCiphertext>>(local_data.at(input_node->id));
-                        sp->copy(*static_cast<CkksCiphertext*>(dest_raw));
+                        if (!sp->is_empty()) {
+                            sp->copy(*static_cast<CkksCiphertext*>(dest_raw));
+                        }
                         local_data[self.output_nodes[0]->id] = std::shared_ptr<void>(dest_raw, [](void*) {});
                     }
                     break;

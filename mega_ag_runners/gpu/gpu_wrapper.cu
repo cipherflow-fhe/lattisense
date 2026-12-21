@@ -36,6 +36,7 @@
 
 #include "../wrapper.h"
 #include "../mega_ag.h"
+#include "../mega_ag_executors.h"
 #include "gpu_abi_bridge_executors.h"
 #include "../cpu_task_utils.h"
 #include "../../fhe_ops_lib/schemes/bfv/bfv.h"
@@ -182,13 +183,14 @@ void init_gpu_context(const nlohmann::json& param_json,
     }
 }
 
-template <heongpu::Scheme SchemeType, typename TContext>
-void _run_mega_ag_impl(gsl::span<CArgument> input_args,
-                       gsl::span<CArgument> output_args,
-                       const MegaAG& mega_ag,
-                       ProgressCallback progress_cb = nullptr,
-                       int gpu_device = 0,
-                       const std::atomic<bool>* cancel_flag = nullptr) {
+template <heongpu::Scheme SchemeType>
+void _run_mega_ag(gsl::span<CArgument> input_args,
+                  gsl::span<CArgument> output_args,
+                  const MegaAG& mega_ag,
+                  mpcomm::Task* comm_task,
+                  ProgressCallback progress_cb,
+                  int gpu_device,
+                  const std::atomic<bool>* cancel_flag) {
     // cudaSetDevice is thread-local; new threads in the pool default to device 0.
     // Use the runtime-specified device so all worker threads bind to the same device.
     const int device = gpu_device;
@@ -220,12 +222,13 @@ void _run_mega_ag_impl(gsl::span<CArgument> input_args,
 
     // CPU thread pool for CPU tasks (custom nodes + ABI bridge nodes)
     const int num_cpu_threads = std::min(32, static_cast<int>(std::thread::hardware_concurrency())) - num_streams;
-    BS::priority_thread_pool cpu_pool(num_cpu_threads > 0 ? num_cpu_threads : 1);
+    BS::priority_thread_pool cpu_pool(mega_ag.num_threads.value_or(std::max(1, num_cpu_threads)));
 
-    // Create CPU contexts for CPU nodes (ABI bridge only, no keys needed)
+    // Create CPU context for ABI bridge and collective refresh nodes
     constexpr HEScheme cpu_scheme = (SchemeType == heongpu::Scheme::BFV) ? HEScheme::BFV : HEScheme::CKKS;
+    using TContext = std::conditional_t<cpu_scheme == HEScheme::BFV, BfvContext, CkksContext>;
     std::unique_ptr<TContext> base_cpu_context;
-    init_context<cpu_scheme, TContext>(mega_ag.parameter, base_cpu_context);
+    init_context<cpu_scheme>(mega_ag.parameter, base_cpu_context, comm_task);
 
     std::vector<void*> input_handles = extract_input_handles(input_args);
 
@@ -490,63 +493,29 @@ void _run_mega_ag_impl(gsl::span<CArgument> input_args,
               << std::endl;
 }
 
-// Dispatch function to call _run_mega_ag_impl with appropriate TContext
-template <heongpu::Scheme SchemeType>
-void _run_mega_ag(gsl::span<CArgument> input_args,
-                  gsl::span<CArgument> output_args,
-                  const MegaAG& mega_ag,
-                  ProgressCallback progress_cb = nullptr,
-                  int gpu_device = 0,
-                  const std::atomic<bool>* cancel_flag = nullptr) {
-    if constexpr (SchemeType == heongpu::Scheme::CKKS) {
-        _run_mega_ag_impl<SchemeType, CkksContext>(input_args, output_args, mega_ag, progress_cb, gpu_device,
-                                                   cancel_flag);
-    } else {
-        _run_mega_ag_impl<SchemeType, BfvContext>(input_args, output_args, mega_ag, progress_cb, gpu_device,
-                                                  cancel_flag);
-    }
-}
-
 class FheGpuTask {
 public:
     FheGpuTask(const std::string& project_path) {
         mega_ag_ = MegaAG::load(project_path, Processor::GPU);
-
-        // cudaSetDevice(0);  // Warm up default device; actual device is selected at run time
-
-        // // Warm up the CUDA context, so that the computation time measurment is more accurate.
-        // heongpu::HEContext<heongpu::Scheme::BFV> context =
-        //     heongpu::GenHEContext<heongpu::Scheme::BFV>(heongpu::sec_level_type::none);
-        // context->set_poly_modulus_degree(8192);
-        // context->set_coeff_modulus_values({18014398508400641, 18014398510645249, 18014398510661633},
-        //                                   {36028797018652673});
-        // context->set_plain_modulus(65537);
-        // heongpu::MemoryPoolConfig pool_config = heongpu::MemoryPoolConfig::Defaults();
-        // context->generate(pool_config);
-        // heongpu::HEKeyGenerator<heongpu::Scheme::BFV> keygen(context);
-        // heongpu::Secretkey<heongpu::Scheme::BFV> secret_key(context);
-        // keygen.generate_secret_key(secret_key);
     }
 
-    ~FheGpuTask() {}
-
     void bind_abi_bridge_executors(const ExecutorFunc& abi_export, const ExecutorFunc& abi_import) {
-        // Create GPU backend bridge executors based on algorithm
         ExecutorFunc load_to_gpu;
         ExecutorFunc store_from_gpu;
-
+        void (*wrap_bridge)(ComputeNode&);
         if (mega_ag_.algo == ALGO_BFV) {
             load_to_gpu = create_load_to_gpu_executor<heongpu::Scheme::BFV>();
             store_from_gpu = create_store_from_gpu_executor<heongpu::Scheme::BFV>();
+            wrap_bridge = propagate_gpu_empty_inputs<HEScheme::BFV>;
         } else if (mega_ag_.algo == ALGO_CKKS) {
             load_to_gpu = create_load_to_gpu_executor<heongpu::Scheme::CKKS>();
             store_from_gpu = create_store_from_gpu_executor<heongpu::Scheme::CKKS>();
+            wrap_bridge = propagate_gpu_empty_inputs<HEScheme::CKKS>;
         } else {
             throw std::runtime_error("Unsupported algorithm for GPU bridge executors");
         }
 
-        // Bind ABI bridge executors (export, import, load, store)
-        mega_ag_.bind_abi_bridge_executors(abi_export, abi_import, load_to_gpu, store_from_gpu);
+        mega_ag_.bind_abi_bridge_executors(abi_export, abi_import, load_to_gpu, store_from_gpu, wrap_bridge);
     }
 
     void bind_custom_executors(const std::unordered_map<std::string, ExecutorFunc>& custom_executors) {
@@ -562,8 +531,9 @@ public:
 
     int run(gsl::span<CArgument> input_args,
             gsl::span<CArgument> output_args,
-            ProgressCallback progress_cb = nullptr,
-            int gpu_device = 0) {
+            ProgressCallback progress_cb,
+            int gpu_device,
+            mpcomm::Task* comm_task) {
         std::lock_guard<std::mutex> run_lock(run_mutex_);
         auto cancel_flag = std::make_shared<std::atomic<bool>>(false);
         {
@@ -574,14 +544,14 @@ public:
         try {
             switch (mega_ag_.algo) {
                 case Algo::ALGO_BFV:
-                    _run_mega_ag<heongpu::Scheme::BFV>(input_args, output_args, mega_ag_, progress_cb, gpu_device,
-                                                       cancel_flag.get());
+                    _run_mega_ag<heongpu::Scheme::BFV>(input_args, output_args, mega_ag_, comm_task, progress_cb,
+                                                       gpu_device, cancel_flag.get());
                     break;
                 case Algo::ALGO_CKKS:
-                    _run_mega_ag<heongpu::Scheme::CKKS>(input_args, output_args, mega_ag_, progress_cb, gpu_device,
-                                                        cancel_flag.get());
+                    _run_mega_ag<heongpu::Scheme::CKKS>(input_args, output_args, mega_ag_, comm_task, progress_cb,
+                                                        gpu_device, cancel_flag.get());
                     break;
-                default: throw std::invalid_argument("algo not supported"); break;
+                default: throw std::invalid_argument("algo not supported");
             }
             CHECK(cudaDeviceSynchronize());
         } catch (const mega_ag_runner::TaskCancelled&) {
@@ -657,7 +627,8 @@ int run_fhe_gpu_task(fhe_task_handle handle,
                      uint64_t n_out_args,
                      progress_callback_t progress_cb,
                      void* user_data,
-                     int gpu_device) {
+                     int gpu_device,
+                     mpcomm_task_handle comm_task) {
     gpu_wrapper::FheGpuTask* task = (gpu_wrapper::FheGpuTask*)handle;
     gsl::span<CArgument> input_arg_span{input_args, n_in_args};
     gsl::span<CArgument> output_arg_span{output_args, n_out_args};
@@ -666,6 +637,6 @@ int run_fhe_gpu_task(fhe_task_handle handle,
     if (progress_cb) {
         cb = [progress_cb, user_data](int completed, int total) { progress_cb(completed, total, user_data); };
     }
-    return task->run(input_arg_span, output_arg_span, cb, gpu_device);
+    return task->run(input_arg_span, output_arg_span, cb, gpu_device, static_cast<mpcomm::Task*>(comm_task));
 }
 }  // extern "C"

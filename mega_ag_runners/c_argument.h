@@ -30,6 +30,7 @@ typedef enum {
     TYPE_GALOIS_KEY,
     TYPE_EVALUATION_KEY,
     TYPE_CUSTOM,
+    TYPE_SECRET_KEY_SHARE,
 } DataType;
 
 typedef enum {

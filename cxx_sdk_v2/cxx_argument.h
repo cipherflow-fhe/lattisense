@@ -27,6 +27,8 @@
 #include <stdexcept>
 #include <utility>
 #include "nlohmann/json.hpp"
+#include "multiparty/mpbfv/bfv.h"
+#include "multiparty/mpckks/ckks.h"
 #include "../fhe_ops_lib/schemes/base/custom_data.h"
 #include "../fhe_ops_lib/schemes/bfv/bfv.h"
 #include "../fhe_ops_lib/schemes/ckks/ckks.h"
@@ -40,7 +42,7 @@ namespace lattisense {
 
 using namespace fhe_ops_lib;
 
-enum class CxxArgumentType { PLAINTEXT, CIPHERTEXT, RELIN_KEY, GALOIS_KEY, EVALUATION_KEY, CUSTOM };
+enum class CxxArgumentType { PLAINTEXT, CIPHERTEXT, RELIN_KEY, GALOIS_KEY, EVALUATION_KEY, CUSTOM, SECRET_KEY_SHARE };
 
 inline std::unordered_map<CxxArgumentType, DataType> type_map = {
     {CxxArgumentType::CIPHERTEXT, DataType::TYPE_CIPHERTEXT},
@@ -49,6 +51,7 @@ inline std::unordered_map<CxxArgumentType, DataType> type_map = {
     {CxxArgumentType::GALOIS_KEY, DataType::TYPE_GALOIS_KEY},
     {CxxArgumentType::EVALUATION_KEY, DataType::TYPE_EVALUATION_KEY},
     {CxxArgumentType::CUSTOM, DataType::TYPE_CUSTOM},
+    {CxxArgumentType::SECRET_KEY_SHARE, DataType::TYPE_SECRET_KEY_SHARE},
 };
 
 inline std::unordered_map<std::type_index, CxxArgumentType> _type_map = {
@@ -83,7 +86,7 @@ void add_flat(T& x,
         if constexpr (std::is_same_v<T, CustomData>) {
             flat_levels.push_back(-1);
         } else {
-            flat_levels.push_back(x.level());
+            flat_levels.push_back(x.is_empty() ? -1 : x.level());
         }
     }
 }
@@ -106,13 +109,16 @@ struct CxxVectorArgument {
         std::vector<int> flat_levels;
         add_flat(*hdl, flat_handles, flat_types, flat_levels);
         type = flat_types[0];
-        level = flat_levels[0];
+        level = -1;
         for (int i = 0; i < flat_handles.size(); i++) {
             if (flat_types[i] != type) {
                 throw std::runtime_error("inconsistent types");
             }
-            if (flat_levels[i] != level) {
-                throw std::runtime_error("inconsistent levels");
+            if (flat_levels[i] >= 0) {
+                if (level >= 0 && flat_levels[i] != level) {
+                    throw std::runtime_error("inconsistent levels");
+                }
+                level = flat_levels[i];
             }
         }
     }
@@ -147,9 +153,8 @@ inline void export_cxx_arguments(const std::vector<CxxVectorArgument>& cxx_args,
     }
 }
 
-inline void append_public_key_arguments(nlohmann::json& key_signature,
-                                        std::vector<CxxVectorArgument>& cxx_args,
-                                        FheContext* context) {
+inline void
+append_key_arguments(nlohmann::json& key_signature, std::vector<CxxVectorArgument>& cxx_args, FheContext* context) {
     if (key_signature["rlk"].get<int>() >= 0) {
         int rlk_level = key_signature["rlk"].get<int>();
         cxx_args.emplace_back("rlk_ntt", CxxArgumentType::RELIN_KEY, rlk_level,
@@ -222,6 +227,21 @@ inline void append_public_key_arguments(nlohmann::json& key_signature,
             }
         }
     }
+
+    if (key_signature.contains("sk_share") && key_signature["sk_share"].get<int>() >= 0) {
+        const int sk_share_level = key_signature["sk_share"].get<int>();
+        const SecretKey* sk_share = nullptr;
+        if (const auto* bfv = dynamic_cast<const MultipartyBfvContext*>(context)) {
+            sk_share = &bfv->local_secret_key_share();
+        } else if (const auto* ckks = dynamic_cast<const MultipartyCkksContext*>(context)) {
+            sk_share = &ckks->local_secret_key_share();
+        }
+        if (!sk_share || sk_share->is_empty()) {
+            throw std::invalid_argument("Collective refresh requires a local CPU secret-key share on every party");
+        }
+        cxx_args.emplace_back("sk_share", CxxArgumentType::SECRET_KEY_SHARE, sk_share_level,
+                              std::vector<Handle*>{const_cast<SecretKey*>(sk_share)});
+    }
 }
 
 inline std::vector<CxxVectorArgument> build_runtime_cxx_arguments(const std::vector<CxxVectorArgument>& cxx_args,
@@ -233,7 +253,7 @@ inline std::vector<CxxVectorArgument> build_runtime_cxx_arguments(const std::vec
 
     auto output_begin = cxx_args.begin() + n_in_args;
     runtime_args.insert(runtime_args.end(), cxx_args.begin(), output_begin);
-    append_public_key_arguments(key_signature, runtime_args, context);
+    append_key_arguments(key_signature, runtime_args, context);
     runtime_args.insert(runtime_args.end(), output_begin, cxx_args.end());
 
     return runtime_args;
@@ -254,6 +274,9 @@ inline int get_n_key_arg(nlohmann::json& key_signature, bool online_phase = true
                 // evk_glk_* entries are aggregated into a single GALOIS_KEY arg.
                 n_key_arg -= key_signature["ckks_btp_glk_order"].size() - 1;
             }
+        }
+        if (key_signature.contains("sk_share") && key_signature["sk_share"].get<int>() >= 0) {
+            n_key_arg++;
         }
     }
     return n_key_arg;

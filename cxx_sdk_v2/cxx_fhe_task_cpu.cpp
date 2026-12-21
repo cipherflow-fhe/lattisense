@@ -23,6 +23,8 @@
 
 #include "cxx_fhe_task.h"
 #include "cxx_abi_bridge_executors.h"
+#include "multiparty/mpbfv/bfv.h"
+#include "multiparty/mpckks/ckks.h"
 
 extern "C" {
 #include "../mega_ag_runners/wrapper.h"
@@ -75,6 +77,15 @@ FheTaskCpu::run(FheContext* context, const std::vector<CxxVectorArgument>& cxx_a
 
     nlohmann::json key_signature = _task_signature["key"];
 
+    mpcomm_task_handle comm_task = nullptr;
+    if (key_signature.value("sk_share", -1) >= 0) {
+        if (const auto* bfv = dynamic_cast<const MultipartyBfvContext*>(context)) {
+            comm_task = &bfv->task();
+        } else if (const auto* ckks = dynamic_cast<const MultipartyCkksContext*>(context)) {
+            comm_task = &ckks->task();
+        }
+    }
+
     auto runtime_cxx_args = build_runtime_cxx_arguments(cxx_args, n_in_args, key_signature, context);
     int runtime_n_in_args = runtime_cxx_args.size() - n_out_args;
 
@@ -94,7 +105,7 @@ FheTaskCpu::run(FheContext* context, const std::vector<CxxVectorArgument>& cxx_a
     }
 
     int ret = run_fhe_cpu_task(task_handle, input_args.data(), input_args.size(), output_args.data(),
-                               output_args.size(), c_cb, c_ud);
+                               output_args.size(), comm_task, c_cb, c_ud);
 
     if (ret == FHE_TASK_CANCELLED) {
         throw TaskCancelledException();

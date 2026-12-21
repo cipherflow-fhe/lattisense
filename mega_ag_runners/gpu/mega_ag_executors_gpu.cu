@@ -30,8 +30,11 @@
 #include <HEonGPU-1.1/heongpu/heongpu.hpp>
 #include "../mega_ag_executors.h"
 #include "../../fhe_ops_lib/schemes/base/custom_data.h"
+#include "../../fhe_ops_lib/schemes/bfv/bfv.h"
+#include "../../fhe_ops_lib/schemes/ckks/ckks.h"
 
 using fhe_ops_lib::CustomData;
+using fhe_ops_lib::HEScheme;
 
 template <heongpu::Scheme S> using Ct = heongpu::Ciphertext<S>;
 template <heongpu::Scheme S> using Pt = heongpu::Plaintext<S>;
@@ -725,7 +728,47 @@ template <heongpu::Scheme S> void bind_gpu_encode_ringt(ComputeNode& node) {
     }
 }
 
+template <typename T> static bool is_empty_input(const DatumNode& input, const std::any& value) {
+    // ABI and GPU intermediates use an empty std::any instead of a native handle.
+    if (!value.has_value()) {
+        return true;
+    }
+    if (input.is_input) {
+        const auto& raw = std::any_cast<const std::shared_ptr<void>&>(value);
+        if (!raw) {
+            throw std::invalid_argument("Missing input handle for " + input.id);
+        }
+        return static_cast<const T*>(raw.get())->is_empty();
+    }
+    const auto* handle = std::any_cast<std::shared_ptr<T>>(&value);
+    return handle && (*handle)->is_empty();
+}
+
+// Propagate per op because one compound can contain independent branches.
+template <HEScheme SchemeType> void propagate_gpu_empty_inputs(ComputeNode& node) {
+    using Ciphertext =
+        std::conditional_t<SchemeType == HEScheme::BFV, fhe_ops_lib::BfvCiphertext, fhe_ops_lib::CkksCiphertext>;
+    using Plaintext =
+        std::conditional_t<SchemeType == HEScheme::BFV, fhe_ops_lib::BfvPlaintext, fhe_ops_lib::CkksPlaintext>;
+    node.executor = [execute = std::move(node.executor)](
+                        ExecutionContext& ctx, std::unordered_map<NodeId, std::any>& data, const ComputeNode& self) {
+        for (const auto* input : self.input_nodes) {
+            if ((input->datum_type == TYPE_CIPHERTEXT && is_empty_input<Ciphertext>(*input, data.at(input->id))) ||
+                (input->datum_type == TYPE_PLAINTEXT && is_empty_input<Plaintext>(*input, data.at(input->id)))) {
+                for (const auto* output : self.output_nodes) {
+                    data[output->id].reset();
+                }
+                return;
+            }
+        }
+        execute(ctx, data, self);
+    };
+}
+
 // Explicit template instantiations
+template void propagate_gpu_empty_inputs<HEScheme::BFV>(ComputeNode& node);
+template void propagate_gpu_empty_inputs<HEScheme::CKKS>(ComputeNode& node);
+
 template void bind_gpu_add<heongpu::Scheme::BFV>(ComputeNode& node);
 template void bind_gpu_add<heongpu::Scheme::CKKS>(ComputeNode& node);
 
@@ -782,6 +825,7 @@ void bind_gpu_executor(ComputeNode& node, Algo algorithm) {
                 case OperationType::MAC_WO_PARTIAL_SUM: bind_gpu_cmp_sum<heongpu::Scheme::BFV>(node); break;
                 default: throw std::runtime_error("Unsupported operation type for GPU BFV");
             }
+            propagate_gpu_empty_inputs<HEScheme::BFV>(node);
             break;
         case ALGO_CKKS:
             switch (node.fhe_prop->op_type) {
@@ -798,6 +842,7 @@ void bind_gpu_executor(ComputeNode& node, Algo algorithm) {
                 case OperationType::BOOTSTRAP: bind_gpu_bootstrap<heongpu::Scheme::CKKS>(node); break;
                 default: throw std::runtime_error("Unsupported operation type for GPU CKKS");
             }
+            propagate_gpu_empty_inputs<HEScheme::CKKS>(node);
             break;
         default: throw std::runtime_error("Unknown algorithm type for GPU");
     }

@@ -29,6 +29,8 @@
 #include <vector>
 
 #include "../mega_ag_executors.h"
+#include "multiparty/mpbfv/bfv.h"
+#include "multiparty/mpckks/ckks.h"
 #include "schemes/bfv/bfv.h"
 #include "schemes/ckks/ckks.h"
 
@@ -74,7 +76,16 @@ template <typename T> T& _get_input_data(std::unordered_map<NodeId, std::any>& l
     if (!node.fhe_prop.has_value()) {
         throw std::runtime_error("FHE property not found for input node " + node.id);
     }
-    return *std::any_cast<std::shared_ptr<T>>(local_data.at(node.id));
+    const auto& value = local_data.at(node.id);
+    if (node.is_input) {
+        if (const auto* raw = std::any_cast<std::shared_ptr<void>>(&value)) {
+            if (!*raw) {
+                throw std::invalid_argument("Missing input handle for " + node.id);
+            }
+            return *static_cast<T*>(raw->get());
+        }
+    }
+    return *std::any_cast<std::shared_ptr<T>>(value);
 }
 
 template <HEScheme SchemeType, typename ContextType, typename CiphertextType>
@@ -438,6 +449,66 @@ template <HEScheme SchemeType> void bind_cpu_bootstrap(ComputeNode& node) {
     }
 }
 
+template <HEScheme SchemeType> static void bind_cpu_collective_refresh(ComputeNode& node) {
+    using CiphertextType = typename CpuSchemeTypes<SchemeType>::Ciphertext;
+    using ContextType = std::conditional_t<SchemeType == HEScheme::BFV, MultipartyBfvContext, MultipartyCkksContext>;
+
+    if (node.input_nodes.size() != 2 || node.input_nodes[1]->datum_type != TYPE_SECRET_KEY_SHARE ||
+        node.output_nodes.size() != 1 || node.input_nodes.front()->datum_type != DataType::TYPE_CIPHERTEXT ||
+        node.output_nodes.front()->datum_type != DataType::TYPE_CIPHERTEXT) {
+        throw std::runtime_error(
+            "CPU COLLECTIVE_REFRESH requires a ciphertext, a local secret-key share and one ciphertext output");
+    }
+
+    const auto output_party_id = node.fhe_prop->p.value().output_party_id;
+    node.executor = [output_party_id](ExecutionContext& ctx, std::unordered_map<NodeId, std::any>& local_data,
+                                      const ComputeNode& self) {
+        auto* context = dynamic_cast<ContextType*>(&_get_context<SchemeType>(ctx));
+        if (!context) {
+            throw std::runtime_error("CPU COLLECTIVE_REFRESH requires a multiparty context");
+        }
+
+        const auto& share = _get_input_data<SecretKey>(local_data, *self.input_nodes[1]);
+        const mpcomm::ChannelId channel_id = self.fhe_prop->p.value().channel_id;
+        const auto& task = context->task();
+        const bool is_output_party = task.party_id() == output_party_id;
+        CiphertextType remote_input;
+        const CiphertextType* input;
+        if (is_output_party) {
+            input = &_get_input_data<CiphertextType>(local_data, *self.input_nodes.front());
+            task.broadcast(input->serialize(), channel_id);
+        } else {
+            remote_input = CiphertextType::deserialize(task.receive(output_party_id, channel_id));
+            input = &remote_input;
+        }
+        auto output = context->refresh(*input, share, output_party_id, channel_id);
+        local_data[self.output_nodes.front()->id] = std::make_shared<CiphertextType>(std::move(output));
+    };
+}
+
+// A party without local data still publishes a typed result for every graph dependency.
+template <HEScheme SchemeType> static void propagate_empty_inputs(ComputeNode& node) {
+    using Ciphertext = typename CpuSchemeTypes<SchemeType>::Ciphertext;
+    using Plaintext = typename CpuSchemeTypes<SchemeType>::Plaintext;
+    node.executor = [execute = std::move(node.executor)](
+                        ExecutionContext& ctx, std::unordered_map<NodeId, std::any>& data, const ComputeNode& self) {
+        for (const auto* input : self.input_nodes) {
+            if ((input->datum_type == TYPE_CIPHERTEXT && _get_input_data<Ciphertext>(data, *input).is_empty()) ||
+                (input->datum_type == TYPE_PLAINTEXT && _get_input_data<Plaintext>(data, *input).is_empty())) {
+                for (const auto* output : self.output_nodes) {
+                    if (output->datum_type == TYPE_PLAINTEXT) {
+                        data[output->id] = std::make_shared<Plaintext>();
+                    } else {
+                        data[output->id] = std::make_shared<Ciphertext>();
+                    }
+                }
+                return;
+            }
+        }
+        execute(ctx, data, self);
+    };
+}
+
 // Explicit template instantiations
 template void bind_cpu_add<HEScheme::BFV>(ComputeNode& node);
 template void bind_cpu_add<HEScheme::CKKS>(ComputeNode& node);
@@ -491,8 +562,10 @@ void bind_cpu_executor(ComputeNode& node, Algo algorithm) {
                 case OperationType::ROTATE_ROW: bind_cpu_rotate_row<HEScheme::BFV>(node); break;
                 case OperationType::MAC_W_PARTIAL_SUM: bind_cpu_cmpac_sum<HEScheme::BFV>(node); break;
                 case OperationType::MAC_WO_PARTIAL_SUM: bind_cpu_cmp_sum<HEScheme::BFV>(node); break;
+                case OperationType::COLLECTIVE_REFRESH: return bind_cpu_collective_refresh<HEScheme::BFV>(node);
                 default: throw std::runtime_error("Unsupported operation type for CPU BFV");
             }
+            propagate_empty_inputs<HEScheme::BFV>(node);
             break;
         case ALGO_CKKS:
             switch (node.fhe_prop->op_type) {
@@ -507,8 +580,10 @@ void bind_cpu_executor(ComputeNode& node, Algo algorithm) {
                 case OperationType::MAC_W_PARTIAL_SUM: bind_cpu_cmpac_sum<HEScheme::CKKS>(node); break;
                 case OperationType::MAC_WO_PARTIAL_SUM: bind_cpu_cmp_sum<HEScheme::CKKS>(node); break;
                 case OperationType::BOOTSTRAP: bind_cpu_bootstrap<HEScheme::CKKS>(node); break;
+                case OperationType::COLLECTIVE_REFRESH: return bind_cpu_collective_refresh<HEScheme::CKKS>(node);
                 default: throw std::runtime_error("Unsupported operation type for CPU CKKS");
             }
+            propagate_empty_inputs<HEScheme::CKKS>(node);
             break;
         default: throw std::runtime_error("Unknown algorithm type for CPU");
     }

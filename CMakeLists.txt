@@ -331,6 +331,8 @@ set(GO_SOURCES
     c_struct_import_export.go
     conversion.go
     multiparty.go
+    mp_bfv.go
+    mp_ckks.go
 )
 file(GLOB_RECURSE LATTIGO_GO_DEPENDENCIES CONFIGURE_DEPENDS
     ${LATTISENSE_ROOT_DIR}/fhe_ops_lib/lattigo/*.go)
@@ -346,16 +348,7 @@ if(WIN32)
             ${GO_EXECUTABLE} build -buildmode=c-archive -o ${LIBLATTIGO_A} ${GO_SOURCES}
         COMMAND ${CMAKE_COMMAND} -P ${GO_SDK_DIR}/strip_cgo_line.cmake
         WORKING_DIRECTORY ${GO_SDK_DIR}
-        DEPENDS
-            ${GO_SDK_DIR}/main.go
-            ${GO_SDK_DIR}/objects.go
-            ${GO_SDK_DIR}/rlwe.go
-            ${GO_SDK_DIR}/bfv.go
-            ${GO_SDK_DIR}/ckks.go
-            ${GO_SDK_DIR}/bootstrap.go
-            ${GO_SDK_DIR}/c_struct_import_export.go
-            ${GO_SDK_DIR}/conversion.go
-            ${GO_SDK_DIR}/multiparty.go
+        DEPENDS ${LATTIGO_GO_DEPENDENCIES}
         COMMENT "Building Go library (archive only)"
     )
     add_custom_target(go_libs DEPENDS ${LIBLATTIGO_A} ${LIBLATTIGO_H_SANITIZED})
@@ -368,16 +361,7 @@ else()
             ${GO_EXECUTABLE} build -buildmode=c-shared -o ${LIBLATTIGO_SHARED} ${GO_SOURCES}
         COMMAND ${CMAKE_COMMAND} -P ${GO_SDK_DIR}/strip_cgo_line.cmake
         WORKING_DIRECTORY ${GO_SDK_DIR}
-        DEPENDS
-            ${GO_SDK_DIR}/main.go
-            ${GO_SDK_DIR}/objects.go
-            ${GO_SDK_DIR}/rlwe.go
-            ${GO_SDK_DIR}/bfv.go
-            ${GO_SDK_DIR}/ckks.go
-            ${GO_SDK_DIR}/bootstrap.go
-            ${GO_SDK_DIR}/c_struct_import_export.go
-            ${GO_SDK_DIR}/conversion.go
-            ${GO_SDK_DIR}/multiparty.go
+        DEPENDS ${LATTIGO_GO_DEPENDENCIES}
         COMMENT "Building Go libraries (archive + shared)"
     )
     add_custom_target(go_libs DEPENDS ${LIBLATTIGO_A} ${LIBLATTIGO_SHARED} ${LIBLATTIGO_H_SANITIZED})
@@ -385,6 +369,7 @@ endif()
 
 add_subdirectory(abi)
 add_dependencies(abi go_libs)
+add_subdirectory(mpcomm)
 add_subdirectory(fhe_ops_lib)
 add_dependencies(fhe_ops_lib go_libs)
 
@@ -430,7 +415,9 @@ if(LATTISENSE_BUILD_MODE STREQUAL "SHARED")
     target_link_libraries(lattisense
         PRIVATE
             ${LATTISENSE_ROOT_DIR}/fhe_ops_lib/lattigo/go_sdk/liblattigo.a
+            $<$<PLATFORM_ID:Windows>:bcrypt>
         PUBLIC
+            mpcomm
             dl
             m
             rt
@@ -477,9 +464,14 @@ set(LATTISENSE_INSTALL_CMAKEDIR ${CMAKE_INSTALL_LIBDIR}/cmake/LattiSense)
 # CMake Package Config Support
 include(CMakePackageConfigHelpers)
 
+install(IMPORTED_RUNTIME_ARTIFACTS mpcomm_go
+    LIBRARY DESTINATION ${LATTISENSE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY ${LATTISENSE_ROOT_DIR}/mpcomm/include/ DESTINATION ${LATTISENSE_INSTALL_INCLUDEDIR})
+
 if(LATTISENSE_BUILD_MODE STREQUAL "SHARED")
-    # Export target for find_package support
-    install(TARGETS lattisense
+    # Export targets for find_package support
+    install(TARGETS lattisense mpcomm
         EXPORT LattiSenseTargets
         LIBRARY DESTINATION ${LATTISENSE_INSTALL_LIBDIR}
         ARCHIVE DESTINATION ${LATTISENSE_INSTALL_LIBDIR}
@@ -556,7 +548,9 @@ else()
         add_subdirectory(examples)
     endif()
     install(TARGETS cxx_sdk_v2 LIBRARY DESTINATION ${LATTISENSE_INSTALL_LIBDIR})
-    install(TARGETS fhe_ops_lib LIBRARY DESTINATION ${LATTISENSE_INSTALL_LIBDIR})
+    install(TARGETS fhe_ops_lib mpcomm
+        LIBRARY DESTINATION ${LATTISENSE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(FILES ${LIBLATTIGO_SHARED} DESTINATION ${LATTISENSE_INSTALL_LIBDIR})
     install(DIRECTORY ${LATTISENSE_ROOT_DIR}/lib/gsl DESTINATION ${LATTISENSE_INSTALL_INCLUDEDIR})
     install(DIRECTORY ${LATTISENSE_ROOT_DIR}/cxx_sdk_v2/ DESTINATION ${LATTISENSE_INSTALL_INCLUDEDIR}/cxx_sdk_v2 FILES_MATCHING
