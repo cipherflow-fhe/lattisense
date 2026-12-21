@@ -41,7 +41,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	task, err := party.NewTaskAgent(mpcomm.TaskInstanceInfo{})
+	task, err := party.OpenTask(0)
 	if err != nil {
 		log.Fatal(err)
 	}

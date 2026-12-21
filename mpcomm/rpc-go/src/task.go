@@ -9,43 +9,42 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-type TaskInstanceInfo struct {
-	TaskInstanceId uint64
-	ParamId        int
-	ThreadId       uint64
-}
-
-type roundState struct {
-	round    uint64
-	ctx      context.Context
-	expected map[PartyId]struct{}
-	received map[PartyId][]byte
-	ready    chan struct{}
-	active   bool
-}
-
 type TaskAgent struct {
 	party *LocalParty
-	info  TaskInstanceInfo
+	id    uint64
 	ctx   context.Context
 	stop  context.CancelFunc
 
-	mu    sync.Mutex
-	state *roundState
+	mu       sync.Mutex
+	channels map[uint64]*taskChannel
 }
 
-func (lp *LocalParty) NewTaskAgent(info TaskInstanceInfo) (*TaskAgent, error) {
+type taskChannel struct {
+	mu      sync.Mutex
+	busy    bool
+	failed  bool
+	sendSeq map[PartyId]uint64
+	recvSeq map[PartyId]uint64
+
+	// An early incoming RPC waits for a matching receive, not for a global round.
+	posted   chan struct{}
+	pending  map[PartyId]struct{}
+	messages map[PartyId][]byte
+	done     chan struct{}
+}
+
+func (lp *LocalParty) OpenTask(id uint64) (*TaskAgent, error) {
 	lp.mu.Lock()
 	defer lp.mu.Unlock()
 	if err := lp.ctx.Err(); err != nil {
-		return nil, fmt.Errorf("party %d is closed: %w", lp.ID, err)
+		return nil, err
 	}
-	if _, exists := lp.tasks[info]; exists {
-		return nil, fmt.Errorf("task %d is already registered", info.TaskInstanceId)
+	if lp.tasks[id] != nil {
+		return nil, fmt.Errorf("task %d is already registered", id)
 	}
 	ctx, stop := context.WithCancel(lp.ctx)
-	task := &TaskAgent{party: lp, info: info, ctx: ctx, stop: stop}
-	lp.tasks[info] = task
+	task := &TaskAgent{party: lp, id: id, ctx: ctx, stop: stop, channels: make(map[uint64]*taskChannel)}
+	lp.tasks[id] = task
 	return task, nil
 }
 
@@ -53,161 +52,191 @@ func (task *TaskAgent) Close() {
 	task.stop()
 	task.party.mu.Lock()
 	defer task.party.mu.Unlock()
-	if task.party.tasks[task.info] == task {
-		delete(task.party.tasks, task.info)
+	if task.party.tasks[task.id] == task {
+		delete(task.party.tasks, task.id)
 	}
 }
 
-func (task *TaskAgent) receive(ctx context.Context, packet *Packet) bool {
+func (task *TaskAgent) channel(thread uint64) *taskChannel {
 	task.mu.Lock()
-	state := task.state
-	if task.ctx.Err() != nil || state == nil || packet.To != task.party.ID || packet.Round != state.round {
-		task.mu.Unlock()
-		return false
+	defer task.mu.Unlock()
+	ch := task.channels[thread]
+	if ch == nil {
+		ch = &taskChannel{sendSeq: make(map[PartyId]uint64), recvSeq: make(map[PartyId]uint64)}
+		task.channels[thread] = ch
 	}
-	if _, expected := state.expected[packet.PartyId]; !expected {
-		task.mu.Unlock()
-		return false
+	return ch
+}
+
+func (ch *taskChannel) notifyReceivers() {
+	if ch.posted != nil {
+		close(ch.posted)
+		ch.posted = nil
 	}
-	if state.received == nil {
-		select {
-		case <-state.ready:
-			task.mu.Unlock()
+}
+
+// A retry of a delivered sequence only needs another ACK. A future sequence
+// cannot fill the slot reserved for the next message from this sender.
+func (ch *taskChannel) awaitReceive(ctx context.Context, from PartyId, seq uint64) bool {
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	for !ch.failed && ctx.Err() == nil {
+		next := ch.recvSeq[from]
+		if seq != next {
+			return seq < next
+		}
+		if _, ok := ch.pending[from]; ok {
 			return true
-		default:
-			task.mu.Unlock()
-			return false
 		}
-	}
-	if _, exists := state.received[packet.PartyId]; !exists {
-		state.received[packet.PartyId] = packet.Payload
-		if len(state.received) == len(state.expected) {
-			close(state.ready)
+		if ch.posted == nil {
+			ch.posted = make(chan struct{})
 		}
+		posted := ch.posted
+		ch.mu.Unlock()
+		select {
+		case <-posted:
+		case <-ctx.Done():
+		}
+		ch.mu.Lock()
 	}
-	task.mu.Unlock()
+	return false
+}
 
-	select {
-	case <-state.ready:
-		return true
-	case <-ctx.Done():
-	case <-state.ctx.Done():
+// Publish only after the ACK is written: the caller may immediately close
+// its endpoint on return. A failed write leaves the same sequence available.
+func (ch *taskChannel) deliver(packet *Packet) {
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	from := packet.From
+	if _, ok := ch.pending[from]; !ok || packet.Sequence != ch.recvSeq[from] {
+		return
 	}
-	select {
-	case <-state.ready:
-		return true
-	default:
-		return false
+	ch.messages[from] = packet.Payload
+	ch.recvSeq[from]++
+	delete(ch.pending, from)
+	if len(ch.pending) == 0 {
+		close(ch.done)
 	}
 }
 
-func (task *TaskAgent) peerIDs() []PartyId {
-	peers := make([]PartyId, 0, len(task.party.peers)-1)
-	for id := range task.party.peers {
-		if id != task.party.ID {
-			peers = append(peers, id)
-		}
+func (task *TaskAgent) validatePeerSet(ids []PartyId) (map[PartyId]struct{}, error) {
+	if len(ids) == 0 {
+		return nil, nil
 	}
-	return peers
-}
-
-func (task *TaskAgent) validatePeerSet(parties []PartyId) (map[PartyId]struct{}, error) {
-	set := make(map[PartyId]struct{}, len(parties))
-	for _, id := range parties {
+	set := make(map[PartyId]struct{}, len(ids))
+	for _, id := range ids {
 		if id == task.party.ID {
-			return nil, fmt.Errorf("task %d: local party %d cannot be a remote participant", task.info.TaskInstanceId, id)
+			return nil, fmt.Errorf("task %d: local party %d cannot be a remote participant", task.id, id)
 		}
 		if _, exists := task.party.peers[id]; !exists {
-			return nil, fmt.Errorf("task %d: party %d is not in the peer list", task.info.TaskInstanceId, id)
+			return nil, fmt.Errorf("task %d: party %d is not in the peer list", task.id, id)
 		}
 		if _, duplicate := set[id]; duplicate {
-			return nil, fmt.Errorf("task %d: party %d is listed more than once", task.info.TaskInstanceId, id)
+			return nil, fmt.Errorf("task %d: party %d is listed more than once", task.id, id)
 		}
 		set[id] = struct{}{}
 	}
 	return set, nil
 }
 
-func (task *TaskAgent) runRound(round uint64,
-	payload []byte,
-	recipients []PartyId,
-	senders []PartyId,
-	timeout time.Duration) (map[PartyId][]byte, error) {
-	recipientSet, err := task.validatePeerSet(recipients)
-	if err != nil {
+func (task *TaskAgent) BroadcastAndReceive(thread uint64, payload []byte, timeout time.Duration) (map[PartyId][]byte, error) {
+	return task.exchange(thread, task.party.remoteIDs, task.party.remoteIDs, payload, timeout)
+}
+
+func (task *TaskAgent) Send(thread uint64, recipients []PartyId, payload []byte, timeout time.Duration) error {
+	if len(recipients) == 0 {
+		return nil
+	}
+	if _, err := task.validatePeerSet(recipients); err != nil {
+		return err
+	}
+	_, err := task.exchange(thread, recipients, nil, payload, timeout)
+	return err
+}
+
+func (task *TaskAgent) Broadcast(thread uint64, payload []byte, timeout time.Duration) error {
+	_, err := task.exchange(thread, task.party.remoteIDs, nil, payload, timeout)
+	return err
+}
+
+func (task *TaskAgent) Receive(thread uint64, senders []PartyId, timeout time.Duration) (map[PartyId][]byte, error) {
+	if len(senders) == 0 {
+		return nil, nil
+	}
+	return task.exchange(thread, nil, senders, nil, timeout)
+}
+
+func (task *TaskAgent) ReceiveFromAll(thread uint64, timeout time.Duration) (map[PartyId][]byte, error) {
+	return task.exchange(thread, nil, task.party.remoteIDs, nil, timeout)
+}
+
+func (task *TaskAgent) exchange(thread uint64, recipients, senders []PartyId, payload []byte, timeout time.Duration) (map[PartyId][]byte, error) {
+	if thread>>63 != 0 {
+		return nil, fmt.Errorf("communication channel ID is reserved")
+	}
+	if err := task.ctx.Err(); err != nil {
 		return nil, err
 	}
-	expected, err := task.validatePeerSet(senders)
+	pending, err := task.validatePeerSet(senders)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(task.ctx, timeout)
 	defer cancel()
-
-	task.mu.Lock()
-	if task.state != nil && (task.state.active || round <= task.state.round) {
-		task.mu.Unlock()
-		return nil, fmt.Errorf("task %d: round %d must follow the previous communication round", task.info.TaskInstanceId, round)
+	ch := task.channel(thread)
+	ch.mu.Lock()
+	if ch.failed {
+		ch.mu.Unlock()
+		return nil, fmt.Errorf("task %d channel %d: channel has failed", task.id, thread)
 	}
-	state := &roundState{
-		round: round, ctx: ctx, expected: expected, received: make(map[PartyId][]byte), ready: make(chan struct{}), active: true,
+	if ch.busy {
+		ch.mu.Unlock()
+		return nil, fmt.Errorf("task %d channel %d: concurrent operation on the same channel", task.id, thread)
 	}
-	if len(expected) == 0 {
-		close(state.ready)
+	ch.busy = true
+	// Post all receives before sending, including in an all-party exchange.
+	if len(senders) != 0 {
+		ch.pending = pending
+		ch.messages = make(map[PartyId][]byte, len(senders))
+		ch.done = make(chan struct{})
+		ch.notifyReceivers()
 	}
-	task.state = state
-	task.mu.Unlock()
-	defer func() {
-		task.mu.Lock()
-		state.active = false
-		state.received = nil
-		task.mu.Unlock()
-	}()
+	ch.mu.Unlock()
 
-	sends, sendCtx := errgroup.WithContext(ctx)
-	for id := range recipientSet {
-		id := id
-		addr := task.party.peers[id]
-		packet := Packet{PartyId: task.party.ID, TaskInstanceInfo: task.info, To: id, Round: round, Payload: payload}
-		sends.Go(func() error {
-			if err := sendPacket(sendCtx, addr, &packet); err != nil {
-				return fmt.Errorf("send to party %d: %w", id, err)
-			}
-			return nil
-		})
+	// Only the active local call accesses sendSeq. Incoming RPCs use recvSeq.
+	if len(recipients) != 0 {
+		sends, sendCtx := errgroup.WithContext(ctx)
+		for _, id := range recipients {
+			sends.Go(func() error {
+				packet := Packet{TaskID: task.id, ThreadID: thread, From: task.party.ID, To: id,
+					Sequence: ch.sendSeq[id], Payload: payload}
+				if err := task.party.sendPacket(sendCtx, packet); err != nil {
+					return fmt.Errorf("send to party %d: %w", id, err)
+				}
+				return nil
+			})
+		}
+		err = sends.Wait()
 	}
-	if err := sends.Wait(); err != nil {
-		return nil, fmt.Errorf("task %d round %d: %w", task.info.TaskInstanceId, round, err)
+	if err == nil && len(senders) != 0 {
+		select {
+		case <-ch.done:
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
 	}
-	select {
-	case <-state.ready:
-	case <-ctx.Done():
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	messages := ch.messages
+	ch.pending, ch.messages, ch.done = nil, nil, nil
+	ch.busy = false
+	if err != nil {
+		ch.failed = true
+		ch.notifyReceivers()
+		return nil, fmt.Errorf("task %d channel %d: %w", task.id, thread, err)
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("task %d round %d: %w", task.info.TaskInstanceId, round, err)
+	for _, id := range recipients {
+		ch.sendSeq[id]++
 	}
-	return state.received, nil
-}
-
-// BroadcastAndReceive broadcasts payload and returns each remote party's message.
-func (task *TaskAgent) BroadcastAndReceive(round uint64, payload []byte, timeout time.Duration) (map[PartyId][]byte, error) {
-	peers := task.peerIDs()
-	return task.runRound(round, payload, peers, peers, timeout)
-}
-
-func (task *TaskAgent) Send(round uint64, recipients []PartyId, payload []byte, timeout time.Duration) error {
-	_, err := task.runRound(round, payload, recipients, nil, timeout)
-	return err
-}
-
-func (task *TaskAgent) Broadcast(round uint64, payload []byte, timeout time.Duration) error {
-	return task.Send(round, task.peerIDs(), payload, timeout)
-}
-
-func (task *TaskAgent) Receive(round uint64, senders []PartyId, timeout time.Duration) (map[PartyId][]byte, error) {
-	return task.runRound(round, nil, nil, senders, timeout)
-}
-
-func (task *TaskAgent) ReceiveFromAll(round uint64, timeout time.Duration) (map[PartyId][]byte, error) {
-	return task.Receive(round, task.peerIDs(), timeout)
+	return messages, nil
 }

@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -14,7 +13,7 @@ inline constexpr std::chrono::milliseconds TIMEOUT{30000};
 
 using PartyId = std::uint64_t;
 using TaskId = std::uint64_t;
-// Parties agree on logical channel IDs in [0, 2^63); the upper half is reserved for round synchronization.
+// Parties agree on logical channel IDs in [0, 2^63).
 enum class ThreadId : std::uint64_t {};
 using Bytes = std::vector<std::uint8_t>;
 using Peers = std::map<PartyId, std::string>;
@@ -34,8 +33,10 @@ public:
 
     // A task may communicate concurrently only on distinct logical channels. Calls on one
     // channel must remain ordered. Moving or destroying the task requires no active calls.
-    // Each round uses either broadcast_and_receive on all parties, or one send, broadcast, or
-    // receive call per party, followed internally by a barrier. Do not retry a failed round.
+    // Messages are ordered independently for each (channel, sender, receiver).
+    // Only the named peers participate; other parties need not call anything or be online.
+    // Send waits for matching receives. After a communication failure discard the channel.
+    // Explicitly empty recipient or sender lists are no-ops.
     void send(PartyId recipient,
               const Bytes& payload,
               ThreadId thread_id = ThreadId{},
@@ -48,7 +49,6 @@ public:
     broadcast(const Bytes& payload, ThreadId thread_id = ThreadId{}, std::chrono::milliseconds timeout = TIMEOUT) const;
     Messages
     receive(PartyId sender, ThreadId thread_id = ThreadId{}, std::chrono::milliseconds timeout = TIMEOUT) const;
-    // An empty sender list joins the barrier without receiving business messages.
     Messages receive(const std::vector<PartyId>& senders,
                      ThreadId thread_id = ThreadId{},
                      std::chrono::milliseconds timeout = TIMEOUT) const;
@@ -82,7 +82,6 @@ public:
         return broadcast_and_receive(payload, ThreadId{}, timeout);
     }
 
-    std::uint64_t next_round(ThreadId thread_id = ThreadId{}) const;
     PartyId party_id() const {
         return _party_id;
     }
@@ -90,20 +89,10 @@ public:
 private:
     friend class Endpoint;
     Task(std::uintptr_t endpoint, TaskId id, std::size_t party_count, PartyId party_id);
-    std::uint64_t prepare_round(ThreadId thread_id) const;
-    void advance_round(ThreadId thread_id) const;
-    void sync_round(ThreadId thread_id, std::uint64_t local_next_round, std::chrono::milliseconds timeout) const;
-
-    struct Round {
-        std::uint64_t business = 0;
-        std::uint64_t control = 0;
-    };
 
     std::uintptr_t _handle = 0;
     PartyId _party_id = 0;
     std::size_t _party_count;
-    mutable std::mutex _rounds_mutex;
-    mutable std::map<ThreadId, Round> _next_round;
 };
 
 // Owns a listening endpoint. All participants must provide the same peer map,
