@@ -80,19 +80,19 @@ public:
     // All participants must authorize the same ciphertext and recipient key.
     CkksCiphertext key_switch(const CkksCiphertext& ct, const PublicKey& recipient_key);
     // Only output_party finalizes. It is a joint-key member, not the external owner of recipient_key.
-    CkksCiphertext key_switch(const CkksCiphertext& ct, const PublicKey& recipient_key, mpcomm::PartyId output_party);
+    CkksCiphertext key_switch(const CkksCiphertext& ct,
+                              const PublicKey& recipient_key,
+                              mpcomm::PartyId output_party,
+                              mpcomm::ChannelId channel_id = 0);
 
     // All parties get the refreshed ciphertext. Discard the context after a refresh failure.
     CkksCiphertext refresh(const CkksCiphertext& ct);
     // Only output_party receives the result. Other parties return an empty ciphertext.
-    CkksCiphertext refresh(const CkksCiphertext& ct, mpcomm::PartyId output_party);
-    // The runner supplies the local share and the channel assigned by the compiled graph.
-    CkksCiphertext refresh(const CkksCiphertext& ct,
-                           const SecretKey& share,
-                           mpcomm::PartyId output_party,
-                           mpcomm::ChannelId channel_id);
+    CkksCiphertext refresh(const CkksCiphertext& ct, mpcomm::PartyId output_party, mpcomm::ChannelId channel_id = 0);
 
 private:
+    friend class CkksContextInternal;
+
     MultipartyCkksContext(mpcomm::Task& task, double noise_flooding_sigma)
         : _task(task), _noise_flooding_sigma(noise_flooding_sigma) {}
 

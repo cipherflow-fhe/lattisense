@@ -67,3 +67,28 @@ TEST_CASE_METHOD(MultipartyBfvFixture,
                          }
                      });
 }
+
+TEST_CASE_METHOD(MultipartyBfvFixture, "BFV collective key switch", "[multiparty][bfv][key_switch]") {
+    auto target = BfvContext::create_random_context(param);
+    const auto public_key = target.public_key().serialize();
+    const int level = param.max_level() - 1;
+    std::vector<uint64_t> expected;
+    std::vector<BfvCiphertext> outputs(peers.size());
+    outputs[evaluator] = BfvCiphertext(param, level);
+    run_bfv_backends(*this, "BFV_collective_key_switch",
+                     [&](std::size_t id, MultipartyBfvContext& context, auto& project) {
+                         auto [message, x] = shared_input(context, level);
+                         if (id == recipient) {
+                             expected = std::move(message);
+                         }
+                         auto pk = PublicKey::deserialize(public_key);
+                         project.run(&context, {{"in_x", &x}, {"in_pk", &pk}, {"out_z", &outputs[id]}});
+                     });
+    for (std::size_t id = 0; id < outputs.size(); ++id) {
+        REQUIRE(outputs[id].is_empty() == (id != evaluator));
+    }
+    REQUIRE(outputs[evaluator].level() == level);
+    std::vector<uint64_t> decoded;
+    target.decode(target.decrypt(outputs[evaluator]), decoded);
+    REQUIRE(decoded == expected);
+}

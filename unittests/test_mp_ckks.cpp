@@ -120,3 +120,56 @@ TEST_CASE_METHOD(MultipartyCkksFixture,
                           }
                       });
 }
+
+TEST_CASE_METHOD(MultipartyCkksFixture, "CKKS collective key switch", "[multiparty][ckks][key_switch]") {
+    auto target = CkksContext::create_random_context(param);
+    const auto public_key = target.public_key().serialize();
+    const int level = param.max_level() - 1;
+    std::vector<double> expected;
+    std::vector<CkksCiphertext> outputs(peers.size());
+    outputs[evaluator] = CkksCiphertext(param, level);
+    run_ckks_backends(*this, "CKKS_collective_key_switch",
+                      [&](std::size_t id, MultipartyCkksContext& context, auto& project) {
+                          auto [message, x] = shared_input(context, level);
+                          if (id == recipient) {
+                              expected = std::move(message);
+                          }
+                          auto pk = PublicKey::deserialize(public_key);
+                          project.run(&context, {{"in_x", &x}, {"in_pk", &pk}, {"out_z", &outputs[id]}});
+                      });
+    for (std::size_t id = 0; id < outputs.size(); ++id) {
+        REQUIRE(outputs[id].is_empty() == (id != evaluator));
+    }
+    REQUIRE(outputs[evaluator].level() == level);
+    REQUIRE(outputs[evaluator].scale() == param.default_scale());
+    REQUIRE(outputs[evaluator].metadata().log_slots == param.log_max_slots());
+    verify_ckks_precision(target, expected, target.decrypt(outputs[evaluator]));
+}
+
+TEST_CASE_METHOD(MultipartyCkksFixture,
+                 "CKKS refresh and key switch to two recipients",
+                 "[multiparty][ckks][refresh][key_switch]") {
+    auto target_a = CkksContext::create_random_context(param);
+    auto target_b = CkksContext::create_random_context(param);
+    const auto key_a = target_a.public_key().serialize();
+    const auto key_b = target_b.public_key().serialize();
+    std::vector<double> expected;
+    std::vector<CkksCiphertext> a(peers.size()), b(peers.size());
+    a[evaluator] = CkksCiphertext(param, param.max_level());
+    b[evaluator] = CkksCiphertext(param, param.max_level() - 1);
+    run_ckks_backends(
+        *this, "CKKS_refresh_and_key_switch", [&](std::size_t id, MultipartyCkksContext& context, auto& project) {
+            auto [message, x] = shared_input(context, param.max_level());
+            if (id == recipient) {
+                expected = vec_mul(message, message);
+            }
+            auto pk_a = PublicKey::deserialize(key_a);
+            auto pk_b = PublicKey::deserialize(key_b);
+            project.run(&context,
+                        {{"in_x", &x}, {"in_pk_a", &pk_a}, {"in_pk_b", &pk_b}, {"out_a", &a[id]}, {"out_b", &b[id]}});
+        });
+    REQUIRE(a[evaluator].level() == param.max_level());
+    REQUIRE(b[evaluator].level() == param.max_level() - 1);
+    verify_ckks_precision(target_a, expected, target_a.decrypt(a[evaluator]));
+    verify_ckks_precision(target_b, expected, target_b.decrypt(b[evaluator]));
+}

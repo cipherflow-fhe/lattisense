@@ -469,6 +469,8 @@ public:
     static void enable_naf_decomposed_rotation_keys(CkksContext& ctx, bool enable) {
         ctx.enable_naf_decomposed_rotation_keys(enable);
     }
+
+    static void set_local_secret_key_share(CkksContext& ctx, const SecretKey& share);
 };
 
 }  // namespace fhe_ops_lib

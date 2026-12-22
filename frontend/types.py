@@ -36,7 +36,7 @@ class Processor(Enum):
 random_ids = set()
 
 GALOIS_GEN = 5
-RUNTIME_NUM_THREADS = 32  # CPU pool size and number of refresh channels shared by all parties.
+RUNTIME_NUM_THREADS = 32  # CPU pool size and number of collective channels shared by all parties.
 
 
 class Algo(Enum):
@@ -58,6 +58,7 @@ class DataType(Enum):
     Ciphertext = 'ct'
     EvaluationKey = 'evk'
     SecretKeyShare = 'sk_share'
+    PublicKey = 'pk'
     RelinKey = 'rlk'
     GaloisKey = 'glk'
 
@@ -76,6 +77,7 @@ class OperationType(Enum):
     CmpSum = 'cmp_sum'
     Bootstrap = 'bootstrap'
     CollectiveRefresh = 'collective_refresh'
+    CollectiveKeySwitch = 'collective_key_switch'
     EncodeRingt = 'encode_ringt'
     ExportToAbi = 'export_to_abi'
     ImportFromAbi = 'import_from_abi'
@@ -610,6 +612,16 @@ class EvaluationKeyNode(FheDataNode):
             self.key_role = key_role
 
 
+class PublicKeyNode(FheDataNode):
+    def __init__(self, level: int, id: str = '') -> None:
+        param = _current_param()
+        if param is None:
+            raise RuntimeError('Please call set_fhe_param() before creating a public key.')
+        if type(level) is not int or not 0 <= level <= param.max_level:
+            raise ValueError('Public key level is outside the parameter range.')
+        super().__init__(type=DataType.PublicKey, metadata=Metadata(level=level), id=id)
+
+
 class SecretKeyShareNode(EvaluationKeyNode):
     def __init__(self, level: int) -> None:
         super().__init__(id='sk_share', level=level, type=DataType.SecretKeyShare)
@@ -709,7 +721,7 @@ class FheComputeNode(ComputeNode):
             d['use_naf_decomposed_rotation_keys'] = self.use_naf_decomposed_rotation_keys
         elif isinstance(self, DropLevelNode):
             d['drop_level'] = self.drop_level
-        elif isinstance(self, CollectiveRefreshNode):
+        elif isinstance(self, (CollectiveRefreshNode, CollectiveKeySwitchNode)):
             d['output_party_id'] = self.output_party_id
         elif isinstance(self, (CmpSumComputeNode, CmpacSumComputeNode)):
             d['sum_cnt'] = self.sum_cnt
@@ -822,9 +834,16 @@ class CollectiveRefreshNode(FheComputeNode):
         self.output_party_id = output_party_id
 
 
+class CollectiveKeySwitchNode(FheComputeNode):
+    def __init__(self, output_party_id: int) -> None:
+        super().__init__(type=OperationType.CollectiveKeySwitch)
+        self.output_party_id = output_party_id
+
+
 KEY_DATA_TYPES: frozenset[DataType] = frozenset(
     {
         DataType.SecretKeyShare,
+        DataType.PublicKey,
         DataType.RelinKey,
         DataType.GaloisKey,
         DataType.EvaluationKey,

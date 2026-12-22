@@ -196,12 +196,23 @@ inline ExecutorFunc create_abi_export_executor(Algo algorithm, bool heterogeneou
                     break;
                 }
 
+                case DataType::TYPE_PUBLIC_KEY: {
+                    auto* pk = static_cast<PublicKey*>(input_ptr.get());
+                    local_data[self.output_nodes[0]->id] = std::shared_ptr<PublicKey>(input_ptr, pk);
+                    break;
+                }
+
                 case DataType::TYPE_SECRET_KEY_SHARE: {
                     SecretKey* sk_share = static_cast<SecretKey*>(input_ptr.get());
-                    if (heterogeneous_mode || !sk_share || sk_share->is_empty()) {
+                    if (!sk_share || sk_share->is_empty()) {
                         throw std::invalid_argument("Expected a nonempty local CPU secret-key share");
                     }
                     local_data[self.output_nodes[0]->id] = std::shared_ptr<SecretKey>(input_ptr, sk_share);
+                    auto* abi_export_mutex = ctx.get_other_arg<std::mutex>();
+                    if (abi_export_mutex == nullptr)
+                        throw std::runtime_error("ABI export mutex not found");
+                    std::lock_guard<std::mutex> lock(*abi_export_mutex);
+                    BfvContextInternal::set_local_secret_key_share(*bfv_ctx, *sk_share);
                     break;
                 }
 
@@ -380,12 +391,23 @@ inline ExecutorFunc create_abi_export_executor(Algo algorithm, bool heterogeneou
                     break;
                 }
 
+                case DataType::TYPE_PUBLIC_KEY: {
+                    auto* pk = static_cast<PublicKey*>(input_ptr.get());
+                    local_data[self.output_nodes[0]->id] = std::shared_ptr<PublicKey>(input_ptr, pk);
+                    break;
+                }
+
                 case DataType::TYPE_SECRET_KEY_SHARE: {
                     SecretKey* sk_share = static_cast<SecretKey*>(input_ptr.get());
-                    if (heterogeneous_mode || !sk_share || sk_share->is_empty()) {
+                    if (!sk_share || sk_share->is_empty()) {
                         throw std::invalid_argument("Expected a nonempty local CPU secret-key share");
                     }
                     local_data[self.output_nodes[0]->id] = std::shared_ptr<SecretKey>(input_ptr, sk_share);
+                    auto* abi_export_mutex = ctx.get_other_arg<std::mutex>();
+                    if (abi_export_mutex == nullptr)
+                        throw std::runtime_error("ABI export mutex not found");
+                    std::lock_guard<std::mutex> lock(*abi_export_mutex);
+                    CkksContextInternal::set_local_secret_key_share(*ckks_ctx, *sk_share);
                     break;
                 }
 

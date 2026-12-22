@@ -298,6 +298,8 @@ public:
     static void enable_naf_decomposed_rotation_keys(BfvContext& ctx, bool enable) {
         ctx.enable_naf_decomposed_rotation_keys(enable);
     }
+
+    static void set_local_secret_key_share(BfvContext& ctx, const SecretKey& share);
 };
 
 }  // namespace fhe_ops_lib

@@ -215,16 +215,17 @@ CkksCiphertext MultipartyCkksContext::key_switch(const CkksCiphertext& ct, const
 
 CkksCiphertext MultipartyCkksContext::key_switch(const CkksCiphertext& ct,
                                                  const PublicKey& recipient_key,
-                                                 mpcomm::PartyId output_party) {
+                                                 mpcomm::PartyId output_party,
+                                                 mpcomm::ChannelId channel_id) {
     const PublicKeySwitchProtocol protocol(_parameter, _noise_flooding_sigma);
     auto aggregate = protocol.allocate_share(ct);
     protocol.gen_share(ct, _local_share, recipient_key, aggregate);
     if (_task.party_id() != output_party) {
-        _task.send(output_party, aggregate.serialize());
+        _task.send(output_party, aggregate.serialize(), channel_id);
         return {};
     }
 
-    const auto messages = _task.receive_all();
+    const auto messages = _task.receive_all(channel_id);
     for (const auto& message : messages) {
         const auto share = PublicKeySwitchShare::deserialize(message.second);
         protocol.aggregate_shares(aggregate, share, aggregate);
@@ -250,19 +251,13 @@ CkksCiphertext MultipartyCkksContext::refresh(const CkksCiphertext& ct) {
     return out;
 }
 
-CkksCiphertext MultipartyCkksContext::refresh(const CkksCiphertext& ct, mpcomm::PartyId output_party) {
-    return refresh(ct, _local_share, output_party, 0);
-}
-
-CkksCiphertext MultipartyCkksContext::refresh(const CkksCiphertext& ct,
-                                              const SecretKey& share,
-                                              mpcomm::PartyId output_party,
-                                              mpcomm::ChannelId channel_id) {
+CkksCiphertext
+MultipartyCkksContext::refresh(const CkksCiphertext& ct, mpcomm::PartyId output_party, mpcomm::ChannelId channel_id) {
     const CkksRefreshProtocol protocol(_parameter, _noise_flooding_sigma);
     uint8_t seed[32];
     jointly_sample_seed(_task, seed, channel_id);
     const auto crp = protocol.sample_crp(seed);
-    auto aggregate = protocol.gen_share(share, ct, crp, party_count());
+    auto aggregate = protocol.gen_share(_local_share, ct, crp, party_count());
     if (_task.party_id() != output_party) {
         _task.send(output_party, aggregate.serialize(), channel_id);
         return {};
@@ -276,6 +271,11 @@ CkksCiphertext MultipartyCkksContext::refresh(const CkksCiphertext& ct,
     CkksCiphertext out;
     protocol.finalize(ct, crp, aggregate, out);
     return out;
+}
+
+void CkksContextInternal::set_local_secret_key_share(CkksContext& ctx, const SecretKey& share) {
+    // The caller owns the share for the duration of run().
+    dynamic_cast<MultipartyCkksContext&>(ctx)._local_share = keep_handle<SecretKey>(share.get());
 }
 
 }  // namespace fhe_ops_lib

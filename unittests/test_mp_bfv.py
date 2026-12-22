@@ -1,15 +1,34 @@
 # Copyright (c) 2025-2026 CipherFlow (Shenzhen) Co., Ltd.
 # SPDX-License-Identifier: Apache-2.0
 
+import json
 import os
 import sys
+
+import pytest
 
 current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(current_dir))
 sys.path.insert(0, current_dir)
 
-from frontend.custom_task import collective_refresh, mult_relin, process_custom_task, rescale, set_fhe_param
-from frontend.types import Argument, BfvCiphertextNode, LocalPartyConfig, MultipartyBfvParam, Processor
+from frontend.custom_task import (
+    collective_key_switch,
+    collective_refresh,
+    mult_relin,
+    process_custom_task,
+    rescale,
+    set_fhe_param,
+)
+from frontend.types import (
+    RUNTIME_NUM_THREADS,
+    Argument,
+    BfvCiphertextNode,
+    BfvParam,
+    LocalPartyConfig,
+    MultipartyBfvParam,
+    Processor,
+    PublicKeyNode,
+)
 
 try:
     from test_config import CPU_OUTPUT_BASE_DIR, GPU_OUTPUT_BASE_DIR
@@ -57,6 +76,20 @@ class TestTask:
         z = collective_refresh(square, 'z')
         process_custom_task(
             input_args=[Argument('in_x', x)],
+            output_args=[Argument('out_z', z)],
+            output_instruction_path=task_dir,
+            processor=processor,
+        )
+
+    def test_collective_key_switch(self, param, processor):
+        set_fhe_param(param)
+        output_base_dir = CPU_OUTPUT_BASE_DIR if processor == Processor.CPU else GPU_OUTPUT_BASE_DIR
+        task_dir = os.path.join(output_base_dir, _param_tag(param), 'BFV_collective_key_switch')
+        x = BfvCiphertextNode(id='x', level=param.max_level - 1)
+        pk = PublicKeyNode(id='pk', level=param.max_level)
+        z = collective_key_switch(x, pk, 'z')
+        process_custom_task(
+            input_args=[Argument('in_x', x), Argument('in_pk', pk)],
             output_args=[Argument('out_z', z)],
             output_instruction_path=task_dir,
             processor=processor,

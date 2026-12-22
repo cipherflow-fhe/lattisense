@@ -180,16 +180,17 @@ BfvCiphertext MultipartyBfvContext::key_switch(const BfvCiphertext& ct, const Pu
 
 BfvCiphertext MultipartyBfvContext::key_switch(const BfvCiphertext& ct,
                                                const PublicKey& recipient_key,
-                                               mpcomm::PartyId output_party) {
+                                               mpcomm::PartyId output_party,
+                                               mpcomm::ChannelId channel_id) {
     const PublicKeySwitchProtocol protocol(_parameter, _noise_sigma);
     auto aggregate = protocol.allocate_share(ct);
     protocol.gen_share(ct, _local_share, recipient_key, aggregate);
     if (_task.party_id() != output_party) {
-        _task.send(output_party, aggregate.serialize());
+        _task.send(output_party, aggregate.serialize(), channel_id);
         return {};
     }
 
-    const auto messages = _task.receive_all();
+    const auto messages = _task.receive_all(channel_id);
     for (const auto& message : messages) {
         const auto share = PublicKeySwitchShare::deserialize(message.second);
         protocol.aggregate_shares(aggregate, share, aggregate);
@@ -215,19 +216,13 @@ BfvCiphertext MultipartyBfvContext::refresh(const BfvCiphertext& ct) {
     return out;
 }
 
-BfvCiphertext MultipartyBfvContext::refresh(const BfvCiphertext& ct, mpcomm::PartyId output_party) {
-    return refresh(ct, _local_share, output_party, 0);
-}
-
-BfvCiphertext MultipartyBfvContext::refresh(const BfvCiphertext& ct,
-                                            const SecretKey& share,
-                                            mpcomm::PartyId output_party,
-                                            mpcomm::ChannelId channel_id) {
+BfvCiphertext
+MultipartyBfvContext::refresh(const BfvCiphertext& ct, mpcomm::PartyId output_party, mpcomm::ChannelId channel_id) {
     const BfvRefreshProtocol protocol(_parameter, _noise_sigma);
     uint8_t seed[32];
     jointly_sample_seed(_task, seed, channel_id);
     const auto crp = protocol.sample_crp(seed);
-    auto aggregate = protocol.gen_share(share, ct, crp);
+    auto aggregate = protocol.gen_share(_local_share, ct, crp);
     if (_task.party_id() != output_party) {
         _task.send(output_party, aggregate.serialize(), channel_id);
         return {};
@@ -240,6 +235,11 @@ BfvCiphertext MultipartyBfvContext::refresh(const BfvCiphertext& ct,
     BfvCiphertext out;
     protocol.finalize(ct, crp, aggregate, out);
     return out;
+}
+
+void BfvContextInternal::set_local_secret_key_share(BfvContext& ctx, const SecretKey& share) {
+    // The caller owns the share for the duration of run().
+    dynamic_cast<MultipartyBfvContext&>(ctx)._local_share = keep_handle<SecretKey>(share.get());
 }
 
 }  // namespace fhe_ops_lib

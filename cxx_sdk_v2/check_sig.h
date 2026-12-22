@@ -31,14 +31,15 @@ namespace lattisense {
 inline std::map<CxxArgumentType, std::string> cxx_argument_type_str_map = {
     {CxxArgumentType::RELIN_KEY, "rlk"},      {CxxArgumentType::GALOIS_KEY, "glk"},
     {CxxArgumentType::EVALUATION_KEY, "evk"}, {CxxArgumentType::SECRET_KEY_SHARE, "sk_share"},
-    {CxxArgumentType::PLAINTEXT, "pt"},       {CxxArgumentType::CIPHERTEXT, "ct"},
-    {CxxArgumentType::CUSTOM, "custom"},  // Generic name for custom types
+    {CxxArgumentType::PUBLIC_KEY, "pk"},      {CxxArgumentType::PLAINTEXT, "pt"},
+    {CxxArgumentType::CIPHERTEXT, "ct"},      {CxxArgumentType::CUSTOM, "custom"},  // Generic name for custom types
 };
 
 inline std::map<std::string, CxxArgumentType> str_cxx_argument_type_map = {
     {"rlk", CxxArgumentType::RELIN_KEY},      {"glk", CxxArgumentType::GALOIS_KEY},
     {"evk", CxxArgumentType::EVALUATION_KEY}, {"sk_share", CxxArgumentType::SECRET_KEY_SHARE},
-    {"pt", CxxArgumentType::PLAINTEXT},       {"ct", CxxArgumentType::CIPHERTEXT},
+    {"pk", CxxArgumentType::PUBLIC_KEY},      {"pt", CxxArgumentType::PLAINTEXT},
+    {"ct", CxxArgumentType::CIPHERTEXT},
 };
 
 /**
@@ -382,6 +383,10 @@ inline int check_signatures(FheContext* context,
             expected_type = str_cxx_argument_type_map[type_str];
         }
 
+        const auto phase = data_sig_json[i]["phase"].get<std::string>();
+        if (expected_type == CxxArgumentType::PUBLIC_KEY && phase != "in") {
+            throw std::invalid_argument("Public keys must be task inputs");
+        }
         if (expected_type == CxxArgumentType::RELIN_KEY || expected_type == CxxArgumentType::GALOIS_KEY ||
             expected_type == CxxArgumentType::EVALUATION_KEY || expected_type == CxxArgumentType::SECRET_KEY_SHARE) {
             throw std::invalid_argument(type_str + " cannot be an online argument");
@@ -394,7 +399,6 @@ inline int check_signatures(FheContext* context,
 
         check_with_sig(cxx_args[i], expected_id, expected_type, expected_shape, expected_level);
 
-        std::string phase = data_sig_json[i]["phase"].get<std::string>();
         if (phase == "in") {
             n_in_args++;
         }

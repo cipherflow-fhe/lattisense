@@ -89,6 +89,7 @@ enum class OperationType {
     BOOTSTRAP,
 
     COLLECTIVE_REFRESH,
+    COLLECTIVE_KEY_SWITCH,
 
     // ABI bridge operations (inserted by the Python linker for heterogeneous mode)
     EXPORT_TO_ABI,       // Frontend Handle → ABI C struct (defined in cxx_sdk)

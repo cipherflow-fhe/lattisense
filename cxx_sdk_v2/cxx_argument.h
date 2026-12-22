@@ -42,7 +42,16 @@ namespace lattisense {
 
 using namespace fhe_ops_lib;
 
-enum class CxxArgumentType { PLAINTEXT, CIPHERTEXT, RELIN_KEY, GALOIS_KEY, EVALUATION_KEY, CUSTOM, SECRET_KEY_SHARE };
+enum class CxxArgumentType {
+    PLAINTEXT,
+    CIPHERTEXT,
+    RELIN_KEY,
+    GALOIS_KEY,
+    EVALUATION_KEY,
+    CUSTOM,
+    SECRET_KEY_SHARE,
+    PUBLIC_KEY
+};
 
 inline std::unordered_map<CxxArgumentType, DataType> type_map = {
     {CxxArgumentType::CIPHERTEXT, DataType::TYPE_CIPHERTEXT},
@@ -52,6 +61,7 @@ inline std::unordered_map<CxxArgumentType, DataType> type_map = {
     {CxxArgumentType::EVALUATION_KEY, DataType::TYPE_EVALUATION_KEY},
     {CxxArgumentType::CUSTOM, DataType::TYPE_CUSTOM},
     {CxxArgumentType::SECRET_KEY_SHARE, DataType::TYPE_SECRET_KEY_SHARE},
+    {CxxArgumentType::PUBLIC_KEY, DataType::TYPE_PUBLIC_KEY},
 };
 
 inline std::unordered_map<std::type_index, CxxArgumentType> _type_map = {
@@ -60,6 +70,7 @@ inline std::unordered_map<std::type_index, CxxArgumentType> _type_map = {
     {std::type_index(typeid(CkksCiphertext)), CxxArgumentType::CIPHERTEXT},
     {std::type_index(typeid(CkksPlaintext)), CxxArgumentType::PLAINTEXT},
     {std::type_index(typeid(CustomData)), CxxArgumentType::CUSTOM},
+    {std::type_index(typeid(PublicKey)), CxxArgumentType::PUBLIC_KEY},
 };
 
 template <typename T> struct is_vector {
@@ -237,7 +248,7 @@ append_key_arguments(nlohmann::json& key_signature, std::vector<CxxVectorArgumen
             sk_share = &ckks->local_secret_key_share();
         }
         if (!sk_share || sk_share->is_empty()) {
-            throw std::invalid_argument("Collective refresh requires a local CPU secret-key share on every party");
+            throw std::invalid_argument("Collective operations require a local CPU secret-key share on every party");
         }
         cxx_args.emplace_back("sk_share", CxxArgumentType::SECRET_KEY_SHARE, sk_share_level,
                               std::vector<Handle*>{const_cast<SecretKey*>(sk_share)});

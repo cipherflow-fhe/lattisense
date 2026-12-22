@@ -23,6 +23,7 @@ sys.path.insert(0, current_dir)
 
 from frontend.custom_task import (
     add,
+    collective_key_switch,
     collective_refresh,
     custom_compute,
     drop_level,
@@ -42,6 +43,7 @@ from frontend.types import (
     LocalPartyConfig,
     MultipartyCkksParam,
     Processor,
+    PublicKeyNode,
 )
 
 try:
@@ -123,6 +125,38 @@ class TestTask:
         process_custom_task(
             input_args=[Argument('in_x', x), Argument('in_y', y), Argument('in_weights', weights)],
             output_args=[Argument('out_z', z)],
+            output_instruction_path=task_dir,
+            processor=processor,
+        )
+
+    def test_collective_key_switch(self, param, processor):
+        set_fhe_param(param)
+        output_base_dir = CPU_OUTPUT_BASE_DIR if processor == Processor.CPU else GPU_OUTPUT_BASE_DIR
+        task_dir = os.path.join(output_base_dir, _param_tag(param), 'CKKS_collective_key_switch')
+        x = CkksCiphertextNode(id='x', level=param.max_level - 1)
+        pk = PublicKeyNode(id='pk', level=param.max_level)
+        z = collective_key_switch(x, pk, 'z')
+        process_custom_task(
+            input_args=[Argument('in_x', x), Argument('in_pk', pk)],
+            output_args=[Argument('out_z', z)],
+            output_instruction_path=task_dir,
+            processor=processor,
+        )
+
+    def test_refresh_and_key_switch(self, param, processor):
+        set_fhe_param(param)
+        output_base_dir = CPU_OUTPUT_BASE_DIR if processor == Processor.CPU else GPU_OUTPUT_BASE_DIR
+        task_dir = os.path.join(output_base_dir, _param_tag(param), 'CKKS_refresh_and_key_switch')
+        x = CkksCiphertextNode(id='x', level=param.max_level)
+        pk_a = PublicKeyNode(id='pk_a', level=param.max_level)
+        pk_b = PublicKeyNode(id='pk_b', level=param.max_level)
+        square = rescale(relin(mult(x, x)))
+        refreshed = collective_refresh(square)
+        a = collective_key_switch(refreshed, pk_a, 'a')
+        b = collective_key_switch(drop_level(refreshed), pk_b, 'b')
+        process_custom_task(
+            input_args=[Argument('in_x', x), Argument('in_pk_a', pk_a), Argument('in_pk_b', pk_b)],
+            output_args=[Argument('out_a', a), Argument('out_b', b)],
             output_instruction_path=task_dir,
             processor=processor,
         )

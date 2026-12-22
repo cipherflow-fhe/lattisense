@@ -248,6 +248,7 @@ public:
     // The constructor jointly samples fresh public randomness and keeps the local share for subsequent rounds.
     PublicKey(const Parameter& params, const SecretKey& local_secret_key_share, const mpcomm::Task& task);
 
+    int level() const;
     Bytes serialize() const;
 
     static PublicKey deserialize(BytesView data);

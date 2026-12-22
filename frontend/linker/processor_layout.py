@@ -121,8 +121,8 @@ def _insert_backend_bridges(
         backend_consumers = [c for c in consumers if not _is_host_compute(c)]
         host_consumers = [c for c in consumers if _is_host_compute(c)]
 
-        # Case 0: Custom DATA input node
-        if is_input and is_custom_data:
+        # Custom inputs and local secret-key shares need a host bridge but no device transfer.
+        if is_input and (is_custom_data or data_node.type == DataType.SecretKeyShare):
             c_struct = export_to_abi(dag, data_node)
             _redirect_consumers(dag, data_node, c_struct, host_consumers + backend_consumers)
             continue
@@ -265,7 +265,7 @@ def _redirect_producers(dag: nx.DiGraph, old_node, new_node, producers: list | N
 
 
 def _is_host_compute(node) -> bool:
-    return is_custom_compute(node) or node.type == OperationType.CollectiveRefresh
+    return is_custom_compute(node) or node.type in (OperationType.CollectiveRefresh, OperationType.CollectiveKeySwitch)
 
 
 def _is_frontend_handle(dag: nx.DiGraph, data_node) -> bool:

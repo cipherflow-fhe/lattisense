@@ -468,7 +468,6 @@ template <HEScheme SchemeType> static void bind_cpu_collective_refresh(ComputeNo
             throw std::runtime_error("CPU COLLECTIVE_REFRESH requires a multiparty context");
         }
 
-        const auto& share = _get_input_data<SecretKey>(local_data, *self.input_nodes[1]);
         const mpcomm::ChannelId channel_id = self.fhe_prop->p.value().channel_id;
         const auto& task = context->task();
         const bool is_output_party = task.party_id() == output_party_id;
@@ -481,8 +480,48 @@ template <HEScheme SchemeType> static void bind_cpu_collective_refresh(ComputeNo
             remote_input = CiphertextType::deserialize(task.receive(output_party_id, channel_id));
             input = &remote_input;
         }
-        auto output = context->refresh(*input, share, output_party_id, channel_id);
+        auto output = context->refresh(*input, output_party_id, channel_id);
         local_data[self.output_nodes.front()->id] = std::make_shared<CiphertextType>(std::move(output));
+    };
+}
+
+template <HEScheme SchemeType> static void bind_cpu_collective_key_switch(ComputeNode& node) {
+    using CiphertextType = typename CpuSchemeTypes<SchemeType>::Ciphertext;
+    using ContextType = std::conditional_t<SchemeType == HEScheme::BFV, MultipartyBfvContext, MultipartyCkksContext>;
+
+    if (node.input_nodes.size() != 3 || node.input_nodes[0]->datum_type != TYPE_CIPHERTEXT ||
+        node.input_nodes[1]->datum_type != TYPE_PUBLIC_KEY ||
+        node.input_nodes[2]->datum_type != TYPE_SECRET_KEY_SHARE || node.output_nodes.size() != 1 ||
+        node.output_nodes[0]->datum_type != TYPE_CIPHERTEXT) {
+        throw std::runtime_error(
+            "CPU COLLECTIVE_KEY_SWITCH requires a ciphertext, a public key, a local share and one ciphertext output");
+    }
+    if (node.input_nodes[0]->fhe_prop->degree != 1 ||
+        node.input_nodes[1]->fhe_prop->level < node.input_nodes[0]->fhe_prop->level) {
+        throw std::invalid_argument("COLLECTIVE_KEY_SWITCH requires degree 1 and a sufficient public key level");
+    }
+
+    const auto output_party_id = node.fhe_prop->p.value().output_party_id;
+    node.executor = [output_party_id](ExecutionContext& ctx, std::unordered_map<NodeId, std::any>& local_data,
+                                      const ComputeNode& self) {
+        auto* context = dynamic_cast<ContextType*>(&_get_context<SchemeType>(ctx));
+        if (!context) {
+            throw std::runtime_error("CPU COLLECTIVE_KEY_SWITCH requires a multiparty context");
+        }
+        const auto& recipient_key = _get_input_data<PublicKey>(local_data, *self.input_nodes[1]);
+        const auto channel_id = self.fhe_prop->p.value().channel_id;
+        const auto& task = context->task();
+        CiphertextType remote_input;
+        const CiphertextType* input;
+        if (task.party_id() == output_party_id) {
+            input = &_get_input_data<CiphertextType>(local_data, *self.input_nodes[0]);
+            task.broadcast(input->serialize(), channel_id);
+        } else {
+            remote_input = CiphertextType::deserialize(task.receive(output_party_id, channel_id));
+            input = &remote_input;
+        }
+        auto output = context->key_switch(*input, recipient_key, output_party_id, channel_id);
+        local_data[self.output_nodes[0]->id] = std::make_shared<CiphertextType>(std::move(output));
     };
 }
 
@@ -563,6 +602,7 @@ void bind_cpu_executor(ComputeNode& node, Algo algorithm) {
                 case OperationType::MAC_W_PARTIAL_SUM: bind_cpu_cmpac_sum<HEScheme::BFV>(node); break;
                 case OperationType::MAC_WO_PARTIAL_SUM: bind_cpu_cmp_sum<HEScheme::BFV>(node); break;
                 case OperationType::COLLECTIVE_REFRESH: return bind_cpu_collective_refresh<HEScheme::BFV>(node);
+                case OperationType::COLLECTIVE_KEY_SWITCH: return bind_cpu_collective_key_switch<HEScheme::BFV>(node);
                 default: throw std::runtime_error("Unsupported operation type for CPU BFV");
             }
             propagate_empty_inputs<HEScheme::BFV>(node);
@@ -581,6 +621,7 @@ void bind_cpu_executor(ComputeNode& node, Algo algorithm) {
                 case OperationType::MAC_WO_PARTIAL_SUM: bind_cpu_cmp_sum<HEScheme::CKKS>(node); break;
                 case OperationType::BOOTSTRAP: bind_cpu_bootstrap<HEScheme::CKKS>(node); break;
                 case OperationType::COLLECTIVE_REFRESH: return bind_cpu_collective_refresh<HEScheme::CKKS>(node);
+                case OperationType::COLLECTIVE_KEY_SWITCH: return bind_cpu_collective_key_switch<HEScheme::CKKS>(node);
                 default: throw std::runtime_error("Unsupported operation type for CPU CKKS");
             }
             propagate_empty_inputs<HEScheme::CKKS>(node);

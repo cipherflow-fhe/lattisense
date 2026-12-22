@@ -59,19 +59,19 @@ public:
     // All participants must authorize the same ciphertext and recipient key.
     BfvCiphertext key_switch(const BfvCiphertext& ct, const PublicKey& recipient_key);
     // Only output_party finalizes. It is a joint-key member, not the external owner of recipient_key.
-    BfvCiphertext key_switch(const BfvCiphertext& ct, const PublicKey& recipient_key, mpcomm::PartyId output_party);
+    BfvCiphertext key_switch(const BfvCiphertext& ct,
+                             const PublicKey& recipient_key,
+                             mpcomm::PartyId output_party,
+                             mpcomm::ChannelId channel_id = 0);
 
     // All parties receive the refreshed ciphertext. Discard the context after a refresh failure.
     BfvCiphertext refresh(const BfvCiphertext& ct);
     // Only output_party receives the result. Other parties return an empty ciphertext.
-    BfvCiphertext refresh(const BfvCiphertext& ct, mpcomm::PartyId output_party);
-    // The runner supplies the local share and the channel assigned by the compiled graph.
-    BfvCiphertext refresh(const BfvCiphertext& ct,
-                          const SecretKey& share,
-                          mpcomm::PartyId output_party,
-                          mpcomm::ChannelId channel_id);
+    BfvCiphertext refresh(const BfvCiphertext& ct, mpcomm::PartyId output_party, mpcomm::ChannelId channel_id = 0);
 
 private:
+    friend class BfvContextInternal;
+
     MultipartyBfvContext(mpcomm::Task& task, double noise_sigma) : _task(task), _noise_sigma(noise_sigma) {}
 
     SecretKey _local_share;

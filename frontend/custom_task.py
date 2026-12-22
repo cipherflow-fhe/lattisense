@@ -31,6 +31,7 @@ from frontend.types import (
     CkksPlaintextNode,
     CmpSumComputeNode,
     CmpacSumComputeNode,
+    CollectiveKeySwitchNode,
     CollectiveRefreshNode,
     ConjugateNode,
     CustomComputeNode,
@@ -49,6 +50,7 @@ from frontend.types import (
     OperationType,
     Param,
     Processor,
+    PublicKeyNode,
     RelinKeyNode,
     SecretKeyShareNode,
     RingType,
@@ -962,6 +964,39 @@ def collective_refresh(
     return z
 
 
+def collective_key_switch(
+    x: BfvCiphertextNode | CkksCiphertextNode, recipient_pk: PublicKeyNode, output_id: Optional[str] = None
+) -> BfvCiphertextNode | CkksCiphertextNode:
+    """Switch a final ciphertext to the same recipient public key supplied by every party.
+
+    Only the evaluator receives the result. Its level, scale and packing are unchanged.
+    """
+    if g_param is None:
+        raise RuntimeError('Please call set_fhe_param() before using collective_key_switch.')
+    if not isinstance(g_param, (MultipartyBfvParam, MultipartyCkksParam)):
+        raise ValueError('collective_key_switch requires MultipartyBfvParam or MultipartyCkksParam.')
+    if g_param.local_party_config is None:
+        raise ValueError('collective_key_switch requires a local party configuration.')
+    ciphertext_type = BfvCiphertextNode if isinstance(g_param, MultipartyBfvParam) else CkksCiphertextNode
+    if not isinstance(x, ciphertext_type) or x.type != DataType.Ciphertext:
+        raise ValueError('collective_key_switch requires a ciphertext matching the configured scheme.')
+    if x.metadata.degree != 1:
+        raise ValueError('collective_key_switch requires a degree-1 ciphertext.')
+    if not isinstance(recipient_pk, PublicKeyNode):
+        raise ValueError('collective_key_switch requires a PublicKeyNode.')
+    if not 0 <= x.metadata.level <= recipient_pk.metadata.level <= g_param.max_level:
+        raise ValueError('collective_key_switch requires 0 <= ciphertext level <= public key level <= max_level.')
+
+    if 'sk_share' not in g_evk_node_dict:
+        g_evk_node_dict['sk_share'] = SecretKeyShareNode(level=g_param.max_level)
+    op = CollectiveKeySwitchNode(g_param.local_party_config.evaluator_party_id)
+    g_dag.add_edges_from([(x, op), (recipient_pk, op), (g_evk_node_dict['sk_share'], op)])
+    z = ciphertext_type(level=x.metadata.level, id=random_id() if output_id is None else output_id)
+    z.metadata = x.metadata.copy()
+    g_dag.add_edge(op, z)
+    return z
+
+
 def process_custom_task(
     input_args: list[Argument] | None = None,
     output_args: list[Argument] | None = None,
@@ -1029,6 +1064,15 @@ def process_custom_task(
         # Validate all non-output data nodes have consumers
         output_set = set(ctx.outputs)
         for node in g_dag.nodes():
+            if isinstance(node, PublicKeyNode):
+                if node not in ctx.inputs or node in output_set or g_dag.pred[node]:
+                    raise ValueError(f'Public key "{node.id}" must be an explicit task input.')
+                if any(not isinstance(op, CollectiveKeySwitchNode) for op in g_dag.succ[node]):
+                    raise ValueError('Public keys can only be used by collective_key_switch.')
+            if isinstance(node, CollectiveKeySwitchNode):
+                (result,) = g_dag.successors(node)
+                if result not in output_set or g_dag.succ[result]:
+                    raise ValueError('collective_key_switch must produce a final task output.')
             if isinstance(node, (FheDataNode, CustomDataNode)):
                 if not g_dag.succ[node] and node not in output_set:
                     raise ValueError(

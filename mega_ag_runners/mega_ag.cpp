@@ -28,7 +28,8 @@
 const std::unordered_map<std::string, DataType> str_to_datum_type = {
     {"ct", DataType::TYPE_CIPHERTEXT},      {"pt", DataType::TYPE_PLAINTEXT},
     {"rlk", DataType::TYPE_RELIN_KEY},      {"glk", DataType::TYPE_GALOIS_KEY},
-    {"evk", DataType::TYPE_EVALUATION_KEY}, {"sk_share", DataType::TYPE_SECRET_KEY_SHARE}};
+    {"evk", DataType::TYPE_EVALUATION_KEY}, {"sk_share", DataType::TYPE_SECRET_KEY_SHARE},
+    {"pk", DataType::TYPE_PUBLIC_KEY}};
 
 const std::unordered_map<std::string, OperationType> str_to_operation_type = {
     {"add", OperationType::ADD},
@@ -44,6 +45,7 @@ const std::unordered_map<std::string, OperationType> str_to_operation_type = {
     {"cmpac_sum", OperationType::MAC_W_PARTIAL_SUM},
     {"bootstrap", OperationType::BOOTSTRAP},
     {"collective_refresh", OperationType::COLLECTIVE_REFRESH},
+    {"collective_key_switch", OperationType::COLLECTIVE_KEY_SWITCH},
     {"export_to_abi", OperationType::EXPORT_TO_ABI},
     {"import_from_abi", OperationType::IMPORT_FROM_ABI},
     {"load_to_backend", OperationType::LOAD_TO_BACKEND},
@@ -104,22 +106,22 @@ parse_fhe_property(const nlohmann::json& value, OperationType op_type, std::opti
         }
         extra_prop.drop_level = value["drop_level"].get<int32_t>();
         has_extra_prop = true;
-    } else if (op_type == OperationType::COLLECTIVE_REFRESH) {
+    } else if (op_type == OperationType::COLLECTIVE_REFRESH || op_type == OperationType::COLLECTIVE_KEY_SWITCH) {
         const auto party_id = value.find("output_party_id");
         if (party_id == value.end() || !party_id->is_number_unsigned()) {
-            throw std::runtime_error("COLLECTIVE_REFRESH requires an unsigned integer output_party_id");
+            throw std::runtime_error("Collective operation requires an unsigned integer output_party_id");
         }
         extra_prop.output_party_id = party_id->get<uint64_t>();
         if (!num_threads) {
-            throw std::runtime_error("COLLECTIVE_REFRESH requires top-level num_threads");
+            throw std::runtime_error("Collective operation requires top-level num_threads");
         }
         const auto channel_id = value.find("channel_id");
         if (channel_id == value.end() || !channel_id->is_number_unsigned()) {
-            throw std::runtime_error("COLLECTIVE_REFRESH requires an unsigned integer channel_id");
+            throw std::runtime_error("Collective operation requires an unsigned integer channel_id");
         }
         extra_prop.channel_id = channel_id->get<uint64_t>();
         if (extra_prop.channel_id == 0 || extra_prop.channel_id > *num_threads) {
-            throw std::runtime_error("COLLECTIVE_REFRESH channel_id must be in [1, num_threads]");
+            throw std::runtime_error("Collective channel_id must be in [1, num_threads]");
         }
         has_extra_prop = true;
     } else if (op_type == OperationType::MAC_WO_PARTIAL_SUM || op_type == OperationType::MAC_W_PARTIAL_SUM) {
@@ -346,22 +348,26 @@ MegaAG MegaAG::load(const std::string& project_path, Processor processor) {
             const auto type = op.fhe_prop ? op.fhe_prop->op_type : OperationType::UNKNOWN;
             const bool local_bridge = type == OperationType::EXPORT_TO_ABI && op.input_nodes.size() == 1 &&
                                       op.input_nodes.front()->is_input && op.output_nodes.size() == 1 &&
-                                      op.input_nodes.front()->datum_type == TYPE_SECRET_KEY_SHARE &&
-                                      op.output_nodes.front()->datum_type == TYPE_SECRET_KEY_SHARE;
+                                      op.input_nodes.front()->datum_type == op.output_nodes.front()->datum_type;
             for (const auto* input : op.input_nodes) {
-                if (input->datum_type != TYPE_SECRET_KEY_SHARE) {
-                    continue;
-                }
-                const bool refresh = type == OperationType::COLLECTIVE_REFRESH;
-                const bool allowed = (processor == Processor::CPU && (local_bridge || refresh)) ||
-                                     (processor == Processor::GPU && refresh && input->is_input);
-                if (!node.on_cpu || input->is_output || !allowed) {
-                    throw std::invalid_argument("Secret-key shares are local to CPU collective refresh");
+                if (input->datum_type == TYPE_SECRET_KEY_SHARE) {
+                    const bool collective =
+                        type == OperationType::COLLECTIVE_REFRESH || type == OperationType::COLLECTIVE_KEY_SWITCH;
+                    if (!node.on_cpu || input->is_output || !(local_bridge || (collective && !input->is_input))) {
+                        throw std::invalid_argument("Secret-key shares require a local CPU input bridge");
+                    }
+                } else if (input->datum_type == TYPE_PUBLIC_KEY) {
+                    const bool allowed =
+                        type == OperationType::COLLECTIVE_KEY_SWITCH || (processor == Processor::CPU && local_bridge);
+                    if (!node.on_cpu || input->is_output || !allowed) {
+                        throw std::invalid_argument("Public keys are local to CPU collective key switch");
+                    }
                 }
             }
             for (const auto* output : op.output_nodes) {
-                if (output->datum_type == TYPE_SECRET_KEY_SHARE && (!local_bridge || output->is_output)) {
-                    throw std::invalid_argument("Cannot produce or export a secret-key share");
+                if ((output->datum_type == TYPE_SECRET_KEY_SHARE || output->datum_type == TYPE_PUBLIC_KEY) &&
+                    (!local_bridge || output->is_output)) {
+                    throw std::invalid_argument("Cannot produce or export a local protocol key");
                 }
             }
         }

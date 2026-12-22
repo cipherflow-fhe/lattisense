@@ -138,6 +138,12 @@ PublicKey::PublicKey(const KeyGenerator& key_generator, const SecretKey& secret_
     _keep = false;
 }
 
+int PublicKey::level() const {
+    int value = 0;
+    CHECK(GetPublicKeyLevel(get(), &value));
+    return value;
+}
+
 Bytes PublicKey::serialize() const {
     return export_raw_data<uint8_t>([this](uint8_t** raw_data, uint64_t* length) {
         uint64_t data_handle = 0;
