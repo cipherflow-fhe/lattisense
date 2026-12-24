@@ -377,7 +377,6 @@ std::vector<CkksCiphertext> CkksContext::bootstrap(const std::vector<CkksCiphert
     for (size_t i = 0; i < ciphertext_out_handles.size(); ++i) {
         CkksCiphertext opOut(std::move(ciphertext_out_handles[i]));
         opOut.sync_metadata();
-        opOut.set_scale(input_scales[i]);
         opOuts.push_back(std::move(opOut));
     }
     return opOuts;

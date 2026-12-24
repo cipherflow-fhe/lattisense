@@ -64,6 +64,63 @@ template <typename T> vector<T> expand_sparse_slots(const vector<T>& values, int
 
 }  // namespace
 
+TEMPLATE_TEST_CASE_METHOD(CkksFixture, "CKKS add follows GPU scale", "[scale-regression]", CkksCITestParams) {
+    auto encode_constant = [&](double value, double encode_scale, bool ringt = false) {
+        auto metadata = plaintext_metadata();
+        metadata.is_ringt = ringt;
+        metadata.is_ntt = !ringt;
+        metadata.level = ringt ? 0 : 2;
+        metadata.log_slots = this->param.log_max_slots();
+        metadata.scale = encode_scale;
+        CkksPlaintext plaintext(this->param, metadata);
+        this->ctx.encode(vector<double>(this->param.max_slots(), value), plaintext);
+        return plaintext;
+    };
+    auto lhs_plaintext = encode_constant(0.25, this->scale);
+    auto lhs = this->ctx.encrypt(lhs_plaintext);
+
+    SECTION("ciphertext coefficient addition preserves the left scale and both inputs") {
+        auto rhs_plaintext = encode_constant(0.5, 3 * this->scale);
+        auto rhs = this->ctx.encrypt(rhs_plaintext);
+        auto lhs_before = lhs.serialize();
+        auto rhs_before = rhs.serialize();
+        auto result = this->ctx.add(lhs, rhs);
+        REQUIRE(result.scale() == this->scale);
+        verify_ckks_precision(this->ctx, vector<double>(this->param.max_slots(), 1.75), result);
+        REQUIRE(lhs.serialize() == lhs_before);
+        REQUIRE(rhs.serialize() == rhs_before);
+    }
+    SECTION("plaintext coefficient addition preserves the left scale and the plaintext") {
+        for (bool ringt : {false, true}) {
+            auto rhs = encode_constant(0.5, 3 * this->scale, ringt);
+            auto before = rhs.serialize();
+            auto result = this->ctx.add(lhs, rhs);
+            REQUIRE(result.scale() == this->scale);
+            verify_ckks_precision(this->ctx, vector<double>(this->param.max_slots(), 1.75), result);
+            REQUIRE(rhs.serialize() == before);
+        }
+    }
+    SECTION("scalar addition preserves a nondefault left scale") {
+        auto plaintext = encode_constant(0.25, 3 * this->scale);
+        auto ciphertext = this->ctx.encrypt(plaintext);
+        auto result = this->ctx.add(ciphertext, 0.5);
+        REQUIRE(result.scale() == 3 * this->scale);
+        verify_ckks_precision(this->ctx, vector<double>(this->param.max_slots(), 0.75), result);
+    }
+}
+
+TEMPLATE_TEST_CASE_METHOD(CkksFixture, "CKKS bootstrap follows GPU scale", "[scale-regression]", CkksCITestParams) {
+    this->ctx.create_bootstrapper();
+    auto input = new_real_ct(this->ctx, 0);
+    const double input_scale = std::nextafter(this->scale, 2 * this->scale);
+    input.ciphertext.set_scale(input_scale);
+    auto result = this->ctx.bootstrap(input.ciphertext);
+    REQUIRE(result.scale() == this->scale);
+    REQUIRE(input.ciphertext.scale() == input_scale);
+    const int precision = std::max(this->param.log_default_scale() - this->param.log_n() - 12, 0);
+    verify_ckks_precision(this->ctx, input.message, result, precision);
+}
+
 TEMPLATE_TEST_CASE_METHOD(CkksFixture, "CKKS encode-decode", "", CkksTestParams, CkksCITestParams) {
     SECTION("real message") {
         for (const EncodingCase& encoding_case : all_encoding_cases()) {
