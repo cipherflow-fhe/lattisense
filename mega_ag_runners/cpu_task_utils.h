@@ -36,6 +36,10 @@
 #include <utility>
 #include <cstdio>
 #include <exception>
+#include <cstdlib>
+#include <charconv>
+#include <algorithm>
+#include <string_view>
 #include "nlohmann/json.hpp"
 #include "../fhe_ops_lib/schemes/bfv/bfv.h"
 #include "../fhe_ops_lib/schemes/ckks/ckks.h"
@@ -55,6 +59,18 @@ extern "C" {
 using ProgressCallback = std::function<void(int completed, int total)>;
 
 using namespace fhe_ops_lib;
+
+inline unsigned cpu_worker_count(unsigned hardware_threads = std::thread::hardware_concurrency()) {
+    const char* setting = std::getenv("LATTI_CPU_THREADS");
+    if (!setting)
+        return std::min(8u, std::max(1u, hardware_threads));
+    const std::string_view value(setting);
+    unsigned workers = 0;
+    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), workers);
+    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || workers == 0 || workers > 32)
+        throw std::invalid_argument("LATTI_CPU_THREADS must be an integer between 1 and 32");
+    return workers;
+}
 
 /**
  * @brief Initialize empty FHE context from parameter JSON

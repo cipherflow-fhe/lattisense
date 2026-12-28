@@ -19,6 +19,8 @@
 #ifndef FHE_OPS_LIB_CKKS_CKKS_H
 #define FHE_OPS_LIB_CKKS_CKKS_H
 
+#include <mutex>
+
 #include <complex>
 #include <functional>
 #include <map>
@@ -484,6 +486,9 @@ protected:
     CkksParameter _btp_parameter_n2;  // bootstrapping (N2) ckks.Parameters, cached
     BootstrappingEvaluationKeys _bootstrapping_evaluation_keys;
     Handle _btp_evaluator;
+    // Keep contexts movable while synchronizing the evaluator's first
+    // publication to concurrent CPU workers. Evaluation itself stays parallel.
+    std::shared_ptr<std::mutex> _btp_evaluator_mutex = std::make_shared<std::mutex>();
 };
 
 }  // namespace fhe_ops_lib

@@ -3,6 +3,8 @@ set(CPU_MEGA_AG_RUNNER_SRCS
     cpu_wrapper.cpp
 )
 add_library(cpu_mega_ag_runner_obj OBJECT ${CPU_MEGA_AG_RUNNER_SRCS})
+# CPU initialization consumes the cgo-generated memory-control declarations.
+add_dependencies(cpu_mega_ag_runner_obj go_libs)
 target_include_directories(cpu_mega_ag_runner_obj PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${CMAKE_CURRENT_SOURCE_DIR}/../../fhe_ops_lib

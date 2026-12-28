@@ -18,6 +18,7 @@ import networkx as nx
 
 from frontend.types import Processor
 from .greedy_compound_former import GreedyCompoundFormer
+from .lazy_plaintext import defer_plaintext_tasks
 from .priority import compute_properties
 from .processor_layout import apply_processor_layout
 from .task_context import _TaskContext
@@ -31,5 +32,7 @@ def compile_mega_ag(
     """Apply processor layout, form top-level tasks, and compute priorities."""
     dag = apply_processor_layout(dag, processor, ctx.inputs, ctx.outputs)
     dag = GreedyCompoundFormer(dag, processor, ctx.inputs, ctx.outputs).form()
+    if processor == Processor.CPU:
+        dag = defer_plaintext_tasks(dag)
     dag = compute_properties(dag)
     return dag

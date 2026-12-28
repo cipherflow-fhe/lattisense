@@ -26,6 +26,7 @@
 #include <vector>
 
 #include <sys/stat.h>
+#include "../fhe_ops_lib/schemes/base/types.h"
 
 // ---------------------------------------------------------------------------
 // MemoryMonitor: background thread that samples /proc/self/status every
@@ -42,6 +43,7 @@ struct MemoryMonitor {
     struct Sample {
         long elapsed_ms;
         long rss_kb;
+        LattiGoMemoryStats go;
     };
 
     std::vector<Sample> samples;
@@ -53,6 +55,16 @@ struct MemoryMonitor {
     std::chrono::steady_clock::time_point t0;
     std::ofstream ofs_live;  // written continuously
     std::string csv_path_;
+
+    void record_sample(long elapsed_ms, long rss_kb) {
+        LattiGoMemoryStats stats{};
+        GetGoMemoryStats(&stats);
+        samples.push_back({elapsed_ms, rss_kb, stats});
+        ofs_live << elapsed_ms << "," << rss_kb << "," << std::fixed << rss_kb / 1024.0 / 1024.0
+                 << "," << stats.heap_alloc << "," << stats.heap_inuse << "," << stats.heap_released
+                 << "," << stats.num_gc << "," << stats.memory_limit << "\n";
+        ofs_live.flush();
+    }
 
     explicit MemoryMonitor(int interval_ms_ = 100) : interval_ms(interval_ms_) {}
 
@@ -118,7 +130,8 @@ struct MemoryMonitor {
         csv_path_ = csv_path;
 
         ofs_live.open(csv_path_, std::ios::out | std::ios::trunc);
-        ofs_live << "elapsed_ms,rss_kb,rss_gb\n";
+        ofs_live << "elapsed_ms,rss_kb,rss_gb,go_heap_alloc_bytes,go_heap_inuse_bytes,go_heap_released_bytes,"
+                    "go_num_gc,go_memory_limit_bytes\n";
         ofs_live.flush();
 
         auto m = read_mem();
@@ -131,11 +144,8 @@ struct MemoryMonitor {
                 auto now = std::chrono::steady_clock::now();
                 long ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - t0).count();
                 auto m = read_mem();
-                samples.push_back({ms, m.rss_kb});
-
                 // Write and flush immediately so data survives a kill signal.
-                ofs_live << ms << "," << m.rss_kb << "," << std::fixed << m.rss_kb / 1024.0 / 1024.0 << "\n";
-                ofs_live.flush();
+                record_sample(ms, m.rss_kb);
 
                 std::this_thread::sleep_for(std::chrono::milliseconds(interval_ms));
             }
@@ -151,10 +161,7 @@ struct MemoryMonitor {
         auto now = std::chrono::steady_clock::now();
         long ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - t0).count();
         auto m = read_mem();
-        samples.push_back({ms, m.rss_kb});
-
-        ofs_live << ms << "," << m.rss_kb << "," << std::fixed << m.rss_kb / 1024.0 / 1024.0 << "\n";
-        ofs_live.flush();
+        record_sample(ms, m.rss_kb);
         ofs_live.close();
 
         long max_rss = 0, sum_rss = 0;

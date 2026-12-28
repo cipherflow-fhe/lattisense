@@ -293,6 +293,28 @@ MegaAG MegaAG::load(const std::string& project_path, Processor processor) {
             node.priority = value["priority"].get<int>();
         }
 
+        if (processor == Processor::CPU && node.on_cpu && node.ops.size() > 1) {
+            std::unordered_set<NodeId> external;
+            for (const auto* input : node.input_nodes)
+                external.insert(input->id);
+            for (const auto* output : node.output_nodes)
+                external.insert(output->id);
+            std::unordered_map<NodeId, size_t> last_use;
+            for (size_t index = 0; index < node.ops.size(); ++index) {
+                for (const auto* output : node.ops[index].output_nodes)
+                    if (!external.count(output->id))
+                        last_use[output->id] = index;
+                for (const auto* input : node.ops[index].input_nodes)
+                    if (!external.count(input->id))
+                        last_use[input->id] = index;
+            }
+            if (!last_use.empty()) {
+                node.release_after_op.resize(node.ops.size());
+                for (const auto& [id, index] : last_use)
+                    node.release_after_op[index].push_back(id);
+            }
+        }
+
         mega_ag.computes.emplace(node.id, std::move(node));
     }
 

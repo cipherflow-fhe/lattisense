@@ -334,13 +334,16 @@ std::vector<CkksCiphertext> CkksContext::bootstrap(const std::vector<CkksCiphert
     if (!_enable_bootstrapping) {
         throw std::runtime_error("CKKS bootstrapping is not enabled");
     }
-    if (_btp_evaluator.is_empty()) {
-        if (_btp_parameter.is_empty() || _bootstrapping_evaluation_keys.is_empty()) {
-            throw std::runtime_error("CKKS bootstrapping evaluation keys are not set");
+    if (_btp_parameter.is_empty() || _bootstrapping_evaluation_keys.is_empty()) {
+        throw std::runtime_error("CKKS bootstrapping evaluation keys are not set");
+    }
+    {
+        std::lock_guard<std::mutex> lock(*_btp_evaluator_mutex);
+        if (_btp_evaluator.is_empty()) {
+            uint64_t evaluator_handle = 0;
+            CHECK(CreateCkksBtpEvaluator(_btp_parameter.get(), _bootstrapping_evaluation_keys.get(), &evaluator_handle));
+            _btp_evaluator = Handle(std::move(evaluator_handle));
         }
-        uint64_t evaluator_handle = 0;
-        CHECK(CreateCkksBtpEvaluator(_btp_parameter.get(), _bootstrapping_evaluation_keys.get(), &evaluator_handle));
-        _btp_evaluator = Handle(std::move(evaluator_handle));
     }
     if (ops.empty()) {
         return {};

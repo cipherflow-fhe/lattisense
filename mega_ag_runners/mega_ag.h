@@ -194,13 +194,22 @@ struct CompoundComputeNode {
     std::vector<DatumNode*> input_nodes;
     std::vector<DatumNode*> output_nodes;
     std::vector<ComputeNode> ops;
+    // CPU-only last-use plan, prepared once when the graph is loaded. GPU
+    // executors retain intermediates until their asynchronous work completes.
+    std::vector<std::vector<NodeId>> release_after_op;
 
     bool on_cpu = true;
     int priority = 0;
 
     void execute(ExecutionContext& exec_ctx, std::unordered_map<NodeId, std::any>& data_cache) const {
-        for (const auto& op : ops) {
+        for (size_t index = 0; index < ops.size(); ++index) {
+            const auto& op = ops[index];
             op.executor(exec_ctx, data_cache, op);
+            if (!release_after_op.empty()) {
+                for (const auto& id : release_after_op[index]) {
+                    data_cache.erase(id);
+                }
+            }
         }
     }
 };

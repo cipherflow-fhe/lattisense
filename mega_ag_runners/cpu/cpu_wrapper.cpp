@@ -58,7 +58,8 @@ void _run_mega_ag_impl(gsl::span<CArgument> input_args,
 
     auto start = std::chrono::high_resolution_clock::now();
 
-    int num_threads = std::min(32, static_cast<int>(std::thread::hardware_concurrency()));
+    const auto num_threads = cpu_worker_count();
+    std::cout << "[CPU] Workers: " << num_threads << std::endl;
     BS::priority_thread_pool pool(num_threads);
 
     // Extract input handles and build available_data map
@@ -206,6 +207,7 @@ const char* fhe_cpu_task_last_error(void) {
 }
 
 fhe_task_handle create_fhe_cpu_task(const char* project_path) try {
+    ConfigureGoCPUDefaultGC();
     cpu_wrapper::FheCpuTask* task = new cpu_wrapper::FheCpuTask(project_path);
     return (fhe_task_handle)task;
 } catch (...) {
